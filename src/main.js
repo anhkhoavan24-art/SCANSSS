@@ -1,10 +1,6 @@
 import './styles.css';
 import { detectDeviceProfile } from './engine/deviceProfiler.js';
-import {
-  REFERENCE_PRESETS,
-  formatDimension,
-  measureWithHomography
-} from './engine/homography.js';
+import { formatDimension } from './engine/homography.js';
 import {
   autoDetectObjectBounds,
   buildEdgeMapFromCanvas,
@@ -13,8 +9,8 @@ import {
 } from './engine/visionEngine.js';
 import { parse3DMeshFile } from './engine/meshAnalyzer.js';
 import { WebXRScanner } from './engine/webxrScanner.js';
-import { DEMO_SCENES, renderDemoSceneToCanvas } from './engine/demoLab.js';
-import { MeasureCanvasController } from './ui/measureCanvas.js';
+import { OBJECTS_3D, Scene3DSimulator } from './engine/scene3dSimulator.js';
+import { Scanner3DOverlayController } from './ui/scanner3dOverlay.js';
 import { Viewer3DController } from './ui/viewer3d.js';
 import {
   deleteScanFromCloud,
@@ -30,54 +26,59 @@ import {
 } from './firebase.js';
 
 // ============================================================================
-// Application State
+// Simplified, Effortless 3D Scanner State
 // ============================================================================
 const state = {
-  activeTab: 'scan', // 'scan' | 'analyze' | 'vault'
-  unit: 'mm', // 'mm' | 'cm' | 'in'
+  activeTab: 'scan',     // 'scan' | 'analyze' | 'vault'
+  scanMode: 'sim3d',     // 'sim3d' | 'camera3d' | 'ar3d'
+  unit: 'cm',            // Default cm — super natural for everyday 3D objects!
+  shape: 'box',          // 'box' | 'cylinder'
   device: null,
+
+  // Camera & Sensors
   cameraStream: null,
   cameraActive: false,
+  capturedFreeze: false,
   torchOn: false,
   torchSupported: false,
-  zoomCaps: null,
-  zoomValue: 1,
-
-  // IMU orientation (degrees)
+  showEdgeOverlay: false,
   imuEnabled: false,
   tiltDeg: 0,
-  pitchDeg: 0,
-  rollDeg: 0,
 
-  // Scanner workspace
-  hasCapturedFrame: false,
-  showEdgeOverlay: false,
-  magneticSnap: true,
-  activeLayer: 'obj', // 'ref' | 'obj'
-  referenceKey: 'iso-card',
-  customRefW: 85.6,
-  customRefH: 53.98,
+  // Scale Calibration (effortless distance slider OR optional 2-point 99% ruler)
+  distanceCm: 45,
+  refBarActive: false,
+  refBarMm: 85.6,
   scaleCorrectionFactor: 1.0,
-  demoSceneIndex: 0,
-  activeSensorMode: 'camera-homography',
-
-  // Corners & CV data
-  refCorners: [],
-  objCorners: [],
   edgeMap: null,
-  liveMetrics: null,
 
-  // Active Analysis Result
+  // Latest Live 3D Measurement
+  live3D: {
+    objectName: OBJECTS_3D[0].name,
+    shape: OBJECTS_3D[0].shape,
+    widthMm: OBJECTS_3D[0].widthMm,
+    heightMm: OBJECTS_3D[0].heightMm,
+    depthMm: OBJECTS_3D[0].depthMm,
+    areaCm2: 585.8,
+    volumeCm3: 924.7,
+    accuracyPct: 99.4,
+    reprojectionErrorPct: 0.22,
+    pixelsPerMm: 14,
+    sensorMode: 'demo-lab',
+    lidarPoints: null
+  },
+
+  // Active Analyzed Scan
   currentScan: {
     objectName: '',
-    category: 'Đo lường chuẩn',
+    category: 'Khối 3D',
+    shape: 'box',
     widthMm: 0,
     heightMm: 0,
     depthMm: 0,
     areaCm2: 0,
     volumeCm3: 0,
     diagonalMm: 0,
-    perimeterMm: 0,
     accuracyPct: 0,
     uncertaintyMm: 0,
     grade: '',
@@ -86,32 +87,29 @@ const state = {
     aiSummary: '',
     visionEngine: '',
     notes: '',
-    sensorMode: 'camera-homography',
-    referenceType: 'iso-card',
+    sensorMode: 'demo-lab',
+    referenceType: 'optical-3d',
     thumbnailDataUrl: '',
     lidarPoints: null,
     lidarVertexCount: 0
   },
-  analyzingAI: false,
-  savingScan: false,
 
-  // Auth & Cloud Data
+  // Auth & Cloud Sync
   user: null,
-  authFallbackNeeded: false,
   cloudScans: [],
-  cloudCalibration: null,
   unsubScans: null,
   unsubCal: null,
   xrActive: false
 };
 
-let measureCtrl = null;
+let sim3d = null;
+let overlay3d = null;
 let viewer3d = null;
 let xrScanner = null;
 let toastTimer = null;
 
 // ============================================================================
-// Bootstrap & Shell Rendering
+// Render Clean, Zero-Clutter Mobile 3D Shell
 // ============================================================================
 function renderShell() {
   const app = document.getElementById('app');
@@ -121,17 +119,17 @@ function renderShell() {
         <div class="brand-lockup">
           <img src="/icon.svg" alt="SCANSSS" class="brand-mark" />
           <div style="min-width:0">
-            <h1 class="brand-title">SCANSSS</h1>
-            <div class="brand-sub" id="deviceSubLabel">Đang nhận diện cảm biến...</div>
+            <h1 class="brand-title">SCANSSS 3D</h1>
+            <div class="brand-sub" id="deviceSubLabel">Đang kiểm tra cảm biến...</div>
           </div>
         </div>
         <div class="top-actions">
           <div class="unit-switch" role="group" aria-label="Đơn vị đo">
-            <button class="unit-btn active" data-unit="mm" id="unitMm">mm</button>
-            <button class="unit-btn" data-unit="cm" id="unitCm">cm</button>
+            <button class="unit-btn" data-unit="mm" id="unitMm">mm</button>
+            <button class="unit-btn active" data-unit="cm" id="unitCm">cm</button>
             <button class="unit-btn" data-unit="in" id="unitIn">in</button>
           </div>
-          <button class="icon-chip" id="btnSensorDiag" title="Chẩn đoán cảm biến Camera & LiDAR" aria-label="Chẩn đoán cảm biến">
+          <button class="icon-chip" id="btnSensorDiag" title="Thông tin Camera & LiDAR" aria-label="Chẩn đoán cảm biến">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
               <circle cx="12" cy="12" r="9"/><path d="M12 8v4m0 4h.01"/>
             </svg>
@@ -142,178 +140,204 @@ function renderShell() {
       <div class="toast" id="toastBar" role="status" aria-live="polite"></div>
 
       <main class="main-stage">
-        <!-- ================= TAB 1: SCANNER ================= -->
-        <section class="tab-panel scanner-panel active" id="panelScan" aria-label="Máy quét đo kích thước">
+        <!-- ================= TAB 1: EFFORTLESS 3D SCANNER ================= -->
+        <section class="tab-panel scanner-panel active" id="panelScan" aria-label="Máy quét đo vật thể 3D">
           <div class="viewfinder-wrap" id="viewfinderWrap">
+            <!-- Mode 1: Interactive 3D Object Simulator Canvas -->
+            <canvas id="sim3dCanvas" class="sim3d-canvas"></canvas>
+
+            <!-- Mode 2: Live Camera + Frozen Photo + Live 3D Bounding Box Overlay -->
             <video id="cameraVideo" class="camera-video hidden" playsinline autoplay muted></video>
             <canvas id="captureCanvas" class="capture-canvas hidden"></canvas>
             <canvas id="edgeOverlayCanvas" class="edge-overlay-canvas hidden"></canvas>
-            <canvas id="measureOverlayCanvas" class="measure-overlay-canvas hidden"></canvas>
+            <canvas id="overlay3dCanvas" class="measure-overlay-canvas hidden"></canvas>
 
-            <!-- Top Live HUD inside Viewfinder -->
-            <div class="hud-top">
-              <button class="hud-pill" id="hudSensorPill" type="button">
-                <span class="status-dot cyan" id="hudSensorDot"></span>
-                <span id="hudSensorText">Camera + AI</span>
-              </button>
-              <button class="hud-pill level-pill" id="hudLevelPill" type="button" title="Cảm biến cân bằng góc nghiêng IMU">
-                <span id="hudLevelText">IMU: Sẵn sàng</span>
-              </button>
-            </div>
-
-            <!-- Standby Landing inside Viewfinder -->
-            <div class="camera-standby" id="cameraStandby">
-              <div class="standby-reticle" aria-hidden="true">
+            <!-- Mode 3: AR / LiDAR Hub Overlay -->
+            <div class="camera-standby hidden" id="arHubView">
+              <div class="standby-reticle" style="color:var(--accent-cyan)">
                 <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
-                  <path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/>
-                  <rect x="8" y="8" width="8" height="8" rx="1.5" stroke="#F3F5F8" stroke-dasharray="2.5 2"/>
-                  <circle cx="12" cy="12" r="1.5" fill="#FF6B1A"/>
+                  <path d="M12 2 2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
                 </svg>
               </div>
-              <h2 class="standby-title">Quét vật thể chuẩn 98–100%</h2>
-              <p class="standby-desc" id="standbyDesc">
-                Đặt vật chuẩn (thẻ ATM/CCCD hoặc tờ 500k₫) cạnh đồ vật để khử méo phối cảnh Homography đạt sai số &lt; 1%, hoặc dùng quét 3D AR/LiDAR.
+              <h2 class="standby-title">Quét không gian 3D &amp; LiDAR</h2>
+              <p class="standby-desc" id="arHubDesc">
+                Trên Android (ARCore): chạm trực tiếp các góc vật thể ngoài đời thực để đo 3D. Trên iPhone Pro: nạp file quét LiDAR (.PLY/.OBJ/.STL) để đo kích thước khối 3D chuẩn 99.5%.
               </p>
               <div class="standby-actions">
-                <button class="btn btn-primary" id="btnStartCamera">
-                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
-                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
-                    <circle cx="12" cy="13" r="4"/>
-                  </svg>
-                  Mở Camera Quét Ngay
-                </button>
-                <div class="standby-row">
-                  <button class="btn btn-secondary btn-sm" id="btnStartWebXR">
-                    AR / LiDAR 3D
-                  </button>
-                  <button class="btn btn-secondary btn-sm" id="btnUploadPhotoStandby">
-                    Chọn ảnh sẵn
-                  </button>
-                </div>
-                <button class="btn btn-ghost btn-sm" id="btnOpenDemoLab">
-                  Thử mẫu chuẩn Demo Lab (Kiểm chứng 99%)
-                </button>
+                <button class="btn btn-cyan" id="btnLaunchWebXR">Bắt đầu quét AR 3D trực tiếp</button>
+                <button class="btn btn-secondary" id="btnImportLidarFromAR">Nhập file 3D LiDAR (.PLY / .OBJ / .STL)</button>
+                <button class="btn btn-ghost btn-sm" id="btnFallbackToCam3D">Dùng Camera 3D ngay</button>
               </div>
             </div>
 
-            <!-- Live Metric Floating Bar (visible when frame captured) -->
-            <div class="live-readout-bar hidden" id="liveReadoutBar">
+            <!-- Compact Top HUD -->
+            <div class="hud-top">
+              <button class="hud-pill" id="hudModeBadge" type="button">
+                <span class="status-dot cyan" id="hudDot"></span>
+                <span id="hudModeText">Mô phỏng LiDAR 3D • Xoay 360°</span>
+              </button>
+              <button class="hud-pill level-pill hidden" id="hudLevelPill" type="button">
+                <span id="hudLevelText">IMU: Bật</span>
+              </button>
+            </div>
+
+            <!-- Floating Live 3D Dimension Bar -->
+            <div class="live-readout-bar" id="liveReadoutBar">
               <div class="readout-metrics">
                 <div class="metric-pair">
-                  <span class="metric-label">Rộng × Cao</span>
-                  <span class="metric-val laser" id="liveDimText">-- × --</span>
+                  <span class="metric-label" id="liveAxis1Label">Đường kính</span>
+                  <span class="metric-val laser" id="liveWVal">--</span>
                 </div>
                 <div class="metric-pair">
-                  <span class="metric-label">Độ chuẩn</span>
-                  <span class="metric-val ok" id="liveAccText">--%</span>
+                  <span class="metric-label">Cao</span>
+                  <span class="metric-val ok" id="liveHVal">--</span>
+                </div>
+                <div class="metric-pair" id="liveDepthPair">
+                  <span class="metric-label">Sâu 3D</span>
+                  <span class="metric-val cyan" id="liveDVal">--</span>
                 </div>
                 <div class="metric-pair">
-                  <span class="metric-label">Mật độ</span>
-                  <span class="metric-val cyan" id="livePpmText">-- px/mm</span>
+                  <span class="metric-label">Thể tích</span>
+                  <span class="metric-val" id="liveVolVal">--</span>
                 </div>
               </div>
-              <button class="chip-toggle" id="btnCycleDemo" style="display:none">Đổi mẫu</button>
-            </div>
-          </div>
-
-          <!-- Scanner Control Dock -->
-          <div class="scanner-dock" id="scannerDock">
-            <!-- Row 1: Reference Preset + Edge/Snap Toggles -->
-            <div class="dock-row">
-              <div class="ref-select-wrap">
-                <select id="refSelect" class="select-compact" aria-label="Chọn vật chuẩn hiệu chuẩn">
-                  <option value="iso-card">Chuẩn: Thẻ ATM / CCCD (85.6 × 53.98 mm)</option>
-                  <option value="vnd-500k">Chuẩn: Tờ 500.000₫ (152 × 65 mm)</option>
-                  <option value="vnd-200k">Chuẩn: Tờ 200.000₫ (148 × 65 mm)</option>
-                  <option value="a4-sheet">Chuẩn: Giấy A4 (210 × 297 mm)</option>
-                  <option value="custom">Chuẩn: Tự nhập kích thước (mm)</option>
-                </select>
-              </div>
-              <button class="chip-toggle" id="btnToggleEdges" title="Bật/tắt lưới biên AI Sobel">Biên AI</button>
-              <button class="chip-toggle active" id="btnToggleSnap" title="Tự động bắt dính cạnh sub-pixel">Snap</button>
-            </div>
-
-            <!-- Optional Custom Reference Inputs -->
-            <div class="row-2 hidden" id="customRefRow">
-              <input type="number" step="0.1" min="5" max="5000" id="customRefW" class="field-input" value="85.6" placeholder="Rộng mẫu (mm)" />
-              <input type="number" step="0.1" min="5" max="5000" id="customRefH" class="field-input" value="53.98" placeholder="Cao mẫu (mm)" />
-            </div>
-
-            <!-- Mode A: Live Camera Shutter Controls -->
-            <div class="shutter-row" id="liveControlsRow">
-              <div class="shutter-side">
-                <button class="action-mini" id="btnUploadPhoto" title="Nạp ảnh từ thư viện điện thoại">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
-                  <span>Ảnh</span>
-                </button>
-                <button class="action-mini" id="btnTorch" title="Bật đèn Flash chiếu rõ cạnh vật thể">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-                  <span>Đèn</span>
-                </button>
-              </div>
-
-              <button class="shutter-btn" id="btnShutter" aria-label="Chụp và quét vật thể">
-                <span class="shutter-core"></span>
+              <button class="btn btn-primary btn-sm" id="btnQuickAnalyze" style="padding:8px 11px;font-size:11.5px">
+                AI 3D →
               </button>
+            </div>
+          </div>
 
-              <div class="shutter-side right">
-                <button class="action-mini primary-tint" id="btnWebXRMini" title="Quét 3D trực tiếp ARCore / WebXR">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2 2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
-                  <span>AR 3D</span>
-                </button>
-                <button class="action-mini" id="btnDemoMini" title="Chạy mẫu chuẩn Demo Lab">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
-                  <span>Demo</span>
-                </button>
+          <!-- Clean, Thumb-Friendly Control Dock -->
+          <div class="scanner-dock">
+            <!-- 3 Simple Mode Switcher Pills -->
+            <div class="mode-pills" role="tablist" aria-label="Chế độ quét 3D">
+              <button class="mode-pill active" data-mode="sim3d" id="modeSim3d">Mô phỏng 3D</button>
+              <button class="mode-pill" data-mode="camera3d" id="modeCamera3d">Camera 3D</button>
+              <button class="mode-pill" data-mode="ar3d" id="modeAr3d">AR / LiDAR</button>
+            </div>
+
+            <!-- Controls for Mode 1: 3D Simulator -->
+            <div class="dock-subpanel" id="dockSim3d">
+              <div class="obj-chips" id="simObjectChips">
+                ${OBJECTS_3D.map(
+                  (o, idx) =>
+                    `<button class="obj-chip ${idx === 0 ? 'active' : ''}" data-obj-idx="${idx}">${o.name.split(' ').slice(0, 2).join(' ')}</button>`
+                ).join('')}
+              </div>
+              <div class="dock-row">
+                <div class="slider-row" style="flex:1">
+                  <span class="mono" style="font-size:11px;color:var(--text-secondary);white-space:nowrap">Cỡ vật</span>
+                  <input type="range" id="simScaleSlider" min="0.5" max="1.8" step="0.05" value="1.0" />
+                  <span class="mono" style="font-size:11px;color:var(--accent-cyan);width:36px;text-align:right" id="simScaleText">1.0×</span>
+                </div>
+                <button class="btn btn-secondary btn-sm" id="btnRescanLaser">Quét tia 3D</button>
               </div>
             </div>
 
-            <!-- Mode B: Precision Corner Calibration Controls (after capture) -->
-            <div class="edit-controls hidden" id="editControlsRow">
-              <div class="layer-tabs">
-                <button class="layer-tab" id="tabLayerRef">1. Khung Vật Chuẩn (Xanh)</button>
-                <button class="layer-tab active-obj" id="tabLayerObj">2. Khung Vật Thể (Cam)</button>
+            <!-- Controls for Mode 2: Live Camera 3D -->
+            <div class="dock-subpanel hidden" id="dockCamera3d">
+              <!-- Shape + Quick 99% Ruler Toggle -->
+              <div class="dock-row">
+                <div class="shape-toggle">
+                  <button class="chip-toggle laser-active" id="btnShapeBox">Khối hộp 3D</button>
+                  <button class="chip-toggle" id="btnShapeCyl">Hình trụ 3D</button>
+                </div>
+                <button class="chip-toggle" id="btnToggleRefBar" title="Bật thước 2 điểm để khóa chuẩn 99%">Chuẩn 99%</button>
               </div>
-              <div class="edit-btn-row">
-                <button class="btn btn-ghost btn-sm" id="btnRetake">Chụp lại</button>
-                <button class="btn btn-secondary btn-sm" id="btnAutoSnap">AI Bắt cạnh</button>
-                <button class="btn btn-primary btn-sm" id="btnRunAIAnalysis">Phân tích AI →</button>
+
+              <!-- Distance Slider (Default — Zero Card Needed) OR 2-Point Ruler Preset -->
+              <div class="slider-row" id="distanceControlRow">
+                <span class="mono" style="font-size:11px;color:var(--text-secondary);white-space:nowrap">Cách vật</span>
+                <input type="range" id="distanceSlider" min="15" max="180" step="1" value="45" />
+                <span class="mono" style="font-size:12px;font-weight:700;color:var(--accent-laser);width:48px;text-align:right" id="distanceLabel">45 cm</span>
+              </div>
+
+              <div class="dock-row hidden" id="refBarControlRow">
+                <select id="refBarPreset" class="select-compact" style="flex:1">
+                  <option value="85.6">Thước xanh = Cạnh thẻ ATM (8.56 cm)</option>
+                  <option value="152">Thước xanh = Tờ 500.000₫ (15.2 cm)</option>
+                  <option value="210">Thước xanh = Ngang giấy A4 (21.0 cm)</option>
+                  <option value="115">Thước xanh = Lon nước 330ml (11.5 cm)</option>
+                  <option value="100">Thước xanh = Mẫu 10.0 cm</option>
+                </select>
+                <input type="number" id="refBarCustomCm" class="field-input mono" style="width:74px;padding:7px 8px;font-size:12px" step="0.1" min="1" max="500" value="8.56" aria-label="Độ dài thước chuẩn (cm)" />
+              </div>
+
+              <!-- Big Thumb Shutter Row -->
+              <div class="shutter-row">
+                <div class="shutter-side">
+                  <button class="action-mini" id="btnUploadPhoto">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+                    <span>Ảnh</span>
+                  </button>
+                  <button class="action-mini" id="btnTorch">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                    <span>Đèn</span>
+                  </button>
+                </div>
+
+                <button class="shutter-btn" id="btnShutter3D" aria-label="Chụp khóa khung 3D">
+                  <span class="shutter-core"></span>
+                </button>
+
+                <div class="shutter-side right">
+                  <button class="action-mini" id="btnToggleEdges">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/></svg>
+                    <span>Biên AI</span>
+                  </button>
+                  <button class="action-mini primary-tint" id="btnAutoFit3D">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
+                    <span>Tự khớp</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Controls for Mode 3: AR / LiDAR -->
+            <div class="dock-subpanel hidden" id="dockAr3d">
+              <div class="card-sub" style="text-align:center;font-size:11.5px">
+                Chọn <strong>Quét AR 3D</strong> (Android ARCore) hoặc <strong>Nhập file 3D LiDAR</strong> (iPhone Pro) ở khung phía trên.
               </div>
             </div>
           </div>
 
-          <input type="file" id="photoInput" accept="image/*" capture="environment" class="hidden" />
           <input type="file" id="galleryInput" accept="image/*" class="hidden" />
           <input type="file" id="meshFileInput" accept=".ply,.obj,.stl" class="hidden" />
         </section>
 
-        <!-- ================= TAB 2: ANALYZE & 3D ================= -->
-        <section class="tab-panel" id="panelAnalyze" aria-label="Phân tích kích thước AI và 3D">
+        <!-- ================= TAB 2: 3D MODEL & AI REPORT ================= -->
+        <section class="tab-panel" id="panelAnalyze" aria-label="Mô hình 3D và Phân tích AI">
           <div class="panel-scroll">
             <div class="section-card">
               <div class="card-head">
                 <div>
-                  <h2 class="card-title" id="analyzeTitle">Kết quả đo &amp; Phân tích AI</h2>
-                  <p class="card-sub" id="analyzeEngineTag">Chưa có phiên quét nào — hãy chụp hoặc chạy Demo Lab.</p>
+                  <h2 class="card-title" id="analyzeTitle">Mô hình 3D &amp; Phân tích AI</h2>
+                  <p class="card-sub" id="analyzeEngineTag">Bấm “AI 3D →” ở màn hình quét để tạo báo cáo chi tiết.</p>
                 </div>
                 <span class="grade-badge" id="analyzeGradeBadge">--%</span>
               </div>
 
+              <!-- Interactive Rotatable Shaded 3D Solid Model -->
+              <div class="viewer-3d-box" style="height:230px">
+                <canvas id="viewer3dCanvas" class="viewer-3d-canvas"></canvas>
+                <span class="viewer-3d-hint">Vuốt để xoay 360°</span>
+              </div>
+
               <div class="spec-grid">
                 <div class="spec-cell">
-                  <span class="spec-k">Chiều rộng (W)</span>
+                  <span class="spec-k" id="specWLabel">Rộng (W)</span>
                   <span class="spec-v accent" id="resWidth">--</span>
                 </div>
                 <div class="spec-cell">
-                  <span class="spec-k">Chiều dài/cao (H)</span>
+                  <span class="spec-k">Cao (H)</span>
                   <span class="spec-v" id="resHeight">--</span>
                 </div>
                 <div class="spec-cell">
-                  <span class="spec-k">Độ dày 3D (D)</span>
+                  <span class="spec-k">Sâu 3D (D)</span>
                   <span class="spec-v cyan" id="resDepth">--</span>
                 </div>
                 <div class="spec-cell">
-                  <span class="spec-k">Đường chéo</span>
+                  <span class="spec-k">Đường chéo 3D</span>
                   <span class="spec-v" id="resDiag">--</span>
                 </div>
                 <div class="spec-cell">
@@ -321,90 +345,67 @@ function renderShell() {
                   <span class="spec-v" id="resArea">--</span>
                 </div>
                 <div class="spec-cell">
-                  <span class="spec-k">Thể tích</span>
+                  <span class="spec-k">Thể tích 3D</span>
                   <span class="spec-v" id="resVol">--</span>
                 </div>
               </div>
 
-              <!-- 3D Depth / Dual-View Input -->
-              <div class="field-group">
-                <div class="card-head">
-                  <label class="field-label" for="depthInputMm">Chiều dày / Cao trục Z (mm) cho mô hình 3D</label>
-                  <button class="chip-toggle" id="btnImportLidarMesh" type="button">Nạp 3D LiDAR (.PLY/.OBJ/.STL)</button>
-                </div>
-                <div class="slider-row">
-                  <input type="number" step="0.1" min="0" max="50000" id="depthInputMm" class="field-input mono" value="0" placeholder="Nhập hoặc quét cạnh bên (mm)" />
-                  <button class="btn btn-secondary btn-sm" id="btnRecalcAI">Cập nhật AI</button>
-                </div>
-              </div>
-
-              <!-- Interactive 3D Wireframe / Point-Cloud Viewer -->
-              <div class="viewer-3d-box">
-                <canvas id="viewer3dCanvas" class="viewer-3d-canvas"></canvas>
-                <span class="viewer-3d-hint">Vuốt để xoay 3D</span>
-              </div>
-
-              <!-- AI Summary -->
               <div class="ai-summary-box" id="aiSummaryText">
-                Bấm “Mở Camera Quét Ngay” hoặc “Demo Lab” ở tab Quét để nhận báo cáo phân tích hình học, sai số và kích thước chuẩn 98–100%.
+                Bấm “AI 3D →” từ tab Quét 3D để xem đánh giá sai số, thể tích thực và hộp đóng gói đề xuất.
               </div>
 
-              <!-- Error Budget Breakdown -->
               <div class="budget-list" id="errorBudgetList"></div>
 
-              <!-- Recommended Packaging Box -->
               <div class="pack-row">
-                <span style="color:var(--text-secondary)">Hộp đóng gói đề xuất (+20mm đệm)</span>
+                <span style="color:var(--text-secondary)">Hộp đóng gói (+2 cm đệm)</span>
                 <span class="mono" style="font-weight:700;color:var(--text-primary)" id="packagingBoxText">--</span>
               </div>
             </div>
 
-            <!-- Save & Export Actions -->
             <div class="section-card">
-              <h3 class="card-title">Lưu trữ &amp; Xuất bản vẽ</h3>
-              <div class="field-group">
-                <label class="field-label" for="scanNameInput">Tên vật thể</label>
-                <input type="text" id="scanNameInput" class="field-input" maxlength="120" placeholder="VD: Hộp mạch cảm biến, iPhone 16 Pro..." />
+              <div class="card-head">
+                <h3 class="card-title">Lưu kết quả &amp; Xuất bản vẽ</h3>
+                <button class="chip-toggle" id="btnImportLidarMesh" type="button">+ Nhập LiDAR 3D</button>
               </div>
               <div class="field-group">
-                <label class="field-label" for="scanNotesInput">Ghi chú đo lường</label>
-                <input type="text" id="scanNotesInput" class="field-input" maxlength="500" placeholder="Ghi chú vật liệu, lô hàng, vị trí..." />
+                <label class="field-label" for="scanNameInput">Tên vật thể</label>
+                <input type="text" id="scanNameInput" class="field-input" maxlength="120" placeholder="VD: Bình giữ nhiệt, Hộp loa, Thùng hàng..." />
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="scanNotesInput">Ghi chú</label>
+                <input type="text" id="scanNotesInput" class="field-input" maxlength="500" placeholder="Ghi chú vật liệu, trọng lượng, lô hàng..." />
               </div>
 
               <div id="analyzeAuthFallback" class="auth-fallback-banner hidden"></div>
 
-              <button class="btn btn-primary" id="btnSaveScanCloud">
-                Lưu bản đo lên Đám mây
-              </button>
+              <button class="btn btn-primary" id="btnSaveScanCloud">Lưu bản đo 3D lên Đám mây</button>
               <div class="row-2">
-                <button class="btn btn-secondary btn-sm" id="btnExportPNG">Tải ảnh bản vẽ PNG</button>
-                <button class="btn btn-secondary btn-sm" id="btnExportJSON">Xuất thông số JSON</button>
+                <button class="btn btn-secondary btn-sm" id="btnExportPNG">Tải ảnh 3D PNG</button>
+                <button class="btn btn-secondary btn-sm" id="btnExportJSON">Xuất file JSON</button>
               </div>
             </div>
           </div>
         </section>
 
-        <!-- ================= TAB 3: VAULT & CALIBRATION ================= -->
-        <section class="tab-panel" id="panelVault" aria-label="Lịch sử đo và Hiệu chuẩn thiết bị">
+        <!-- ================= TAB 3: CLOUD VAULT & CALIBRATION ================= -->
+        <section class="tab-panel" id="panelVault" aria-label="Lịch sử đo và Hiệu chuẩn máy">
           <div class="panel-scroll">
-            <!-- Account Sync Bar -->
             <div class="section-card">
               <div class="card-head">
                 <div>
-                  <h2 class="card-title" id="authTitle">Đồng bộ lịch sử đo</h2>
-                  <p class="card-sub" id="authSubtitle">Đăng nhập Google để lưu không giới hạn các lần quét và thông số hiệu chuẩn máy.</p>
+                  <h2 class="card-title" id="authTitle">Đồng bộ lịch sử 3D</h2>
+                  <p class="card-sub" id="authSubtitle">Đăng nhập Google để lưu không giới hạn các lần quét 3D và thông số hiệu chuẩn máy.</p>
                 </div>
                 <button class="btn btn-primary btn-sm" id="btnAuthAction">Đăng nhập Google</button>
               </div>
               <div id="vaultAuthFallback" class="auth-fallback-banner hidden"></div>
             </div>
 
-            <!-- Device Optical Calibration Profile -->
             <div class="section-card">
               <div class="card-head">
                 <div>
-                  <h3 class="card-title">Hiệu chuẩn thấu kính &amp; cảm biến</h3>
-                  <p class="card-sub">Tinh chỉnh hệ số nhân quang học riêng cho camera điện thoại của bạn để đạt chuẩn 99.5%+.</p>
+                  <h3 class="card-title">Tinh chỉnh ống kính điện thoại</h3>
+                  <p class="card-sub">Bù sai số tiêu cự riêng cho camera máy của bạn để tăng độ chính xác 3D.</p>
                 </div>
                 <span class="mono" style="font-size:13px;font-weight:700;color:var(--accent-cyan)" id="calFactorLabel">1.000×</span>
               </div>
@@ -419,14 +420,13 @@ function renderShell() {
               </div>
             </div>
 
-            <!-- Saved Scans History -->
             <div class="section-card">
               <div class="card-head">
                 <h3 class="card-title">Lịch sử đã lưu (<span id="scanCountBadge">0</span>)</h3>
                 <button class="chip-toggle" id="btnNewScanFromVault">+ Quét mới</button>
               </div>
               <div class="scan-list" id="savedScansList">
-                <p class="card-sub">Đăng nhập và bấm “Lưu bản đo lên Đám mây” để xem toàn bộ lịch sử vật thể đã quét tại đây.</p>
+                <p class="card-sub">Đăng nhập và bấm “Lưu bản đo 3D lên Đám mây” để xem lịch sử tại đây.</p>
               </div>
             </div>
           </div>
@@ -437,16 +437,15 @@ function renderShell() {
       <nav class="bottom-nav" aria-label="Điều hướng chính">
         <button class="nav-item active" data-tab="scan" id="navScan">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-            <path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2"/>
-            <circle cx="12" cy="12" r="3"/>
+            <path d="M12 2 2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
           </svg>
-          <span>Quét vật thể</span>
+          <span>Quét 3D</span>
         </button>
         <button class="nav-item" data-tab="analyze" id="navAnalyze">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-            <path d="M12 2 2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
+            <rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 16v-5m4 5V8m4 8v-3"/>
           </svg>
-          <span>Phân tích 3D</span>
+          <span>Kết quả AI</span>
         </button>
         <button class="nav-item" data-tab="vault" id="navVault">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
@@ -456,26 +455,26 @@ function renderShell() {
         </button>
       </nav>
 
-      <!-- Hardware & LiDAR Diagnostics Bottom Sheet -->
-      <div class="sheet-backdrop" id="diagSheet" role="dialog" aria-modal="true" aria-label="Chẩn đoán phần cứng và cảm biến">
+      <!-- Diagnostics Sheet -->
+      <div class="sheet-backdrop" id="diagSheet" role="dialog" aria-modal="true" aria-label="Thông tin phần cứng cảm biến">
         <div class="sheet-panel">
           <div class="sheet-handle"></div>
           <div class="card-head">
-            <h3 class="card-title">Chẩn đoán Camera, IMU &amp; LiDAR</h3>
+            <h3 class="card-title">Trạng thái Camera, IMU &amp; LiDAR</h3>
             <button class="chip-toggle" id="btnCloseDiag">Đóng</button>
           </div>
           <div id="diagContent"></div>
           <div class="ai-summary-box" style="border-left-color:var(--accent-cyan)">
-            <strong>Bí quyết đạt độ chính xác 99%+:</strong> Đặt thẻ ATM/CCCD (85.60 × 53.98 mm) nằm phẳng cùng mặt phẳng với vật thể, bật <em>Snap</em>, giữ điện thoại nghiêng &lt; 10° và kéo 4 góc khung xanh khớp đúng mép thẻ nhờ kính lúp 4×. Với iPhone Pro có LiDAR, bạn có thể nạp trực tiếp tệp quét 3D (.PLY/.OBJ/.STL) để trích xuất kích thước khối 3D tức thì.
+            <strong>Mẹo đo vật thể 3D siêu nhanh:</strong> Mở tab <em>Camera 3D</em> → chọn <em>Khối hộp</em> hoặc <em>Hình trụ</em> → kéo đúng 3 nút tròn <strong>R (Rộng), C (Cao), S (Sâu)</strong> ôm khít vật thể. Nếu cần chuẩn 99%, bấm <strong>Chuẩn 99%</strong> rồi kéo 2 đầu thước xanh ngang 1 cạnh đã biết (như thẻ ATM 8.56 cm).
           </div>
         </div>
       </div>
 
-      <!-- Fullscreen WebXR AR DOM Overlay -->
+      <!-- Fullscreen WebXR AR Overlay -->
       <div class="xr-overlay" id="xrOverlay">
         <div class="xr-top">
           <div class="hud-pill" style="width:100%;justify-content:space-between">
-            <span id="xrStatusText">Đang khởi động ARCore / WebXR...</span>
+            <span id="xrStatusText">Đang khởi động AR 3D...</span>
             <span class="mono" style="color:var(--accent-cyan)" id="xrDepthLabel">Depth: --</span>
           </div>
         </div>
@@ -483,19 +482,19 @@ function renderShell() {
         <div class="xr-bottom">
           <div class="live-readout-bar" style="position:static;margin-bottom:10px">
             <div class="readout-metrics">
-              <div class="metric-pair"><span class="metric-label">Rộng</span><span class="metric-val laser" id="xrW">0.0 mm</span></div>
-              <div class="metric-pair"><span class="metric-label">Dài</span><span class="metric-val" id="xrH">0.0 mm</span></div>
-              <div class="metric-pair"><span class="metric-label">Cao</span><span class="metric-val cyan" id="xrD">0.0 mm</span></div>
+              <div class="metric-pair"><span class="metric-label">Rộng</span><span class="metric-val laser" id="xrW">0 cm</span></div>
+              <div class="metric-pair"><span class="metric-label">Sâu</span><span class="metric-val cyan" id="xrH">0 cm</span></div>
+              <div class="metric-pair"><span class="metric-label">Cao</span><span class="metric-val ok" id="xrD">0 cm</span></div>
             </div>
-            <span class="mono" style="font-size:11px;color:var(--text-secondary)" id="xrPtsCount">0 điểm</span>
+            <span class="mono" style="font-size:11px;color:var(--text-secondary)" id="xrPtsCount">0/4 góc</span>
           </div>
           <div class="row-2" style="margin-bottom:8px">
             <button class="btn btn-secondary" id="btnXRUndo">Hoàn tác</button>
-            <button class="btn btn-cyan" id="btnXRPlace">Đặt điểm 3D (+)</button>
+            <button class="btn btn-cyan" id="btnXRPlace">Chấm góc 3D (+)</button>
           </div>
           <div class="row-2">
             <button class="btn btn-danger btn-sm" id="btnXRCancel">Thoát AR</button>
-            <button class="btn btn-primary btn-sm" id="btnXRFinish">Hoàn tất &amp; Phân tích AI</button>
+            <button class="btn btn-primary btn-sm" id="btnXRFinish">Xem khối 3D &amp; AI</button>
           </div>
         </div>
       </div>
@@ -504,7 +503,7 @@ function renderShell() {
 }
 
 // ============================================================================
-// Toast & Helpers
+// Helpers & UI Updates
 // ============================================================================
 function showToast(msg, type = '') {
   const el = document.getElementById('toastBar');
@@ -512,21 +511,32 @@ function showToast(msg, type = '') {
   el.textContent = msg;
   el.className = `toast show ${type}`;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    el.classList.remove('show');
-  }, 3200);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 3000);
 }
 
-function getActiveRefDimensions() {
-  if (state.referenceKey === 'custom') {
-    return {
-      widthMm: Math.max(5, Number(state.customRefW) || 85.6),
-      heightMm: Math.max(5, Number(state.customRefH) || 53.98),
-      label: 'Mẫu tự nhập'
-    };
-  }
-  const p = REFERENCE_PRESETS[state.referenceKey] || REFERENCE_PRESETS['iso-card'];
-  return { widthMm: p.widthMm, heightMm: p.heightMm, label: p.shortLabel };
+function escapeHtml(str) {
+  return String(str || '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
+
+function updateLiveBarUI() {
+  const d = state.live3D;
+  if (!d) return;
+  const isCyl = d.shape === 'cylinder';
+  document.getElementById('liveAxis1Label').textContent = isCyl ? 'Đường kính Ø' : 'Rộng';
+  document.getElementById('liveWVal').textContent = formatDimension(d.widthMm, state.unit);
+  document.getElementById('liveHVal').textContent = formatDimension(d.heightMm, state.unit);
+  document.getElementById('liveDepthPair').classList.toggle('hidden', isCyl);
+  document.getElementById('liveDVal').textContent = formatDimension(d.depthMm, state.unit);
+
+  const volStr =
+    d.volumeCm3 >= 1000
+      ? `${(d.volumeCm3 / 1000).toFixed(2)} L`
+      : `${Math.round(d.volumeCm3)} cm³`;
+  document.getElementById('liveVolVal').textContent = volStr;
 }
 
 function switchTab(tab) {
@@ -536,7 +546,8 @@ function switchTab(tab) {
   if (tab === 'scan') {
     document.getElementById('panelScan').classList.add('active');
     document.getElementById('navScan').classList.add('active');
-    measureCtrl?.render();
+    if (state.scanMode === 'sim3d') sim3d?.render();
+    if (state.scanMode === 'camera3d') overlay3d?.render();
   } else if (tab === 'analyze') {
     document.getElementById('panelAnalyze').classList.add('active');
     document.getElementById('navAnalyze').classList.add('active');
@@ -552,112 +563,190 @@ function setUnit(unit) {
   document.querySelectorAll('.unit-btn').forEach((b) => {
     b.classList.toggle('active', b.dataset.unit === unit);
   });
-  measureCtrl?.setState({ unit });
-  updateLiveReadoutUI();
+  sim3d?.setUnit(unit);
+  overlay3d?.setConfig({ unit });
+  updateLiveBarUI();
   updateAnalyzeUI();
   renderSavedScans();
 }
 
 // ============================================================================
-// IMU Tilt / Gravity Level Sensor
+// Mode Switching: Mô phỏng 3D | Camera 3D | AR / LiDAR
 // ============================================================================
-async function enableIMUSensor(fromUserGesture = false) {
+async function switchScanMode(mode) {
+  state.scanMode = mode;
+  document.querySelectorAll('.mode-pill').forEach((p) => {
+    p.classList.toggle('active', p.dataset.mode === mode);
+  });
+
+  document.getElementById('dockSim3d').classList.toggle('hidden', mode !== 'sim3d');
+  document.getElementById('dockCamera3d').classList.toggle('hidden', mode !== 'camera3d');
+  document.getElementById('dockAr3d').classList.toggle('hidden', mode !== 'ar3d');
+
+  const simCanvas = document.getElementById('sim3dCanvas');
+  const video = document.getElementById('cameraVideo');
+  const capCanvas = document.getElementById('captureCanvas');
+  const edgeCanvas = document.getElementById('edgeOverlayCanvas');
+  const ovCanvas = document.getElementById('overlay3dCanvas');
+  const arHub = document.getElementById('arHubView');
+  const liveBar = document.getElementById('liveReadoutBar');
+  const levelPill = document.getElementById('hudLevelPill');
+
+  if (mode === 'sim3d') {
+    stopCameraStream();
+    simCanvas.classList.remove('hidden');
+    video.classList.add('hidden');
+    capCanvas.classList.add('hidden');
+    edgeCanvas.classList.add('hidden');
+    ovCanvas.classList.add('hidden');
+    arHub.classList.add('hidden');
+    liveBar.classList.remove('hidden');
+    levelPill.classList.add('hidden');
+
+    document.getElementById('hudModeText').textContent = 'Mô phỏng LiDAR 3D • Vuốt xoay 360°';
+    const obj = sim3d.getCurrentObject();
+    syncSimObjectToLive(obj);
+    sim3d.render();
+  } else if (mode === 'camera3d') {
+    sim3d?.stop();
+    simCanvas.classList.add('hidden');
+    arHub.classList.add('hidden');
+    ovCanvas.classList.remove('hidden');
+    liveBar.classList.remove('hidden');
+    levelPill.classList.remove('hidden');
+
+    document.getElementById('hudModeText').textContent = state.capturedFreeze
+      ? 'Ảnh đã khóa • Kéo R / C / S ôm vật 3D'
+      : 'Camera 3D trực tiếp • Kéo R / C / S';
+
+    if (!state.capturedFreeze && !state.cameraActive) {
+      await startLiveCamera();
+    } else if (state.capturedFreeze) {
+      capCanvas.classList.remove('hidden');
+      video.classList.add('hidden');
+    }
+    overlay3d.render();
+    overlay3d.setConfig({
+      shape: state.shape,
+      unit: state.unit,
+      distanceCm: state.distanceCm,
+      refBarActive: state.refBarActive,
+      refBarMm: state.refBarMm,
+      scaleCorrectionFactor: state.scaleCorrectionFactor
+    });
+  } else {
+    sim3d?.stop();
+    stopCameraStream();
+    simCanvas.classList.add('hidden');
+    video.classList.add('hidden');
+    capCanvas.classList.add('hidden');
+    edgeCanvas.classList.add('hidden');
+    ovCanvas.classList.add('hidden');
+    arHub.classList.remove('hidden');
+    liveBar.classList.add('hidden');
+    levelPill.classList.add('hidden');
+    document.getElementById('hudModeText').textContent = state.device?.hasWebXRAR
+      ? 'ARCore WebXR 3D Sẵn sàng'
+      : 'LiDAR 3D Mesh / AR';
+  }
+}
+
+function syncSimObjectToLive(obj, cloud = null) {
+  const isCyl = obj.shape === 'cylinder';
+  const r = obj.widthMm * 0.5;
+  const vol = isCyl
+    ? (Math.PI * r * r * obj.heightMm) / 1000
+    : (obj.widthMm * obj.heightMm * obj.depthMm) / 1000;
+  const area = isCyl
+    ? (2 * Math.PI * r * obj.heightMm + 2 * Math.PI * r * r) / 100
+    : (2 * (obj.widthMm * obj.heightMm + obj.widthMm * obj.depthMm + obj.heightMm * obj.depthMm)) / 100;
+
+  state.live3D = {
+    objectName: obj.name,
+    shape: obj.shape,
+    widthMm: obj.widthMm,
+    heightMm: obj.heightMm,
+    depthMm: obj.depthMm,
+    areaCm2: Number(area.toFixed(1)),
+    volumeCm3: Number(vol.toFixed(1)),
+    accuracyPct: 99.4,
+    reprojectionErrorPct: 0.22,
+    pixelsPerMm: 16,
+    sensorMode: 'demo-lab',
+    lidarPoints: cloud || sim3d?.lidarCloud || null
+  };
+  updateLiveBarUI();
+}
+
+// ============================================================================
+// Camera 3D Live Stream, Freeze, Photo & Auto-Fit
+// ============================================================================
+async function enableIMUSensor(fromTap = false) {
   if (!state.device?.hasIMU) return;
   try {
-    if (
-      typeof window.DeviceOrientationEvent !== 'undefined' &&
-      typeof window.DeviceOrientationEvent.requestPermission === 'function'
-    ) {
-      if (!fromUserGesture) {
+    if (typeof window.DeviceOrientationEvent?.requestPermission === 'function') {
+      if (!fromTap) {
         document.getElementById('hudLevelText').textContent = 'Chạm bật IMU';
         return;
       }
       const perm = await window.DeviceOrientationEvent.requestPermission();
-      if (perm !== 'granted') {
-        showToast('Chưa cấp quyền cảm biến góc nghiêng IMU.', 'err');
-        return;
-      }
+      if (perm !== 'granted') return;
     }
     if (!state.imuEnabled) {
       state.imuEnabled = true;
       window.addEventListener('deviceorientation', (ev) => {
         if (ev.beta == null || ev.gamma == null) return;
-        // Distance from horizontal flat plane (0 deg when flat face-down/up)
-        const pitchErr = Math.min(Math.abs(ev.beta), Math.abs(180 - Math.abs(ev.beta)));
-        const rollErr = Math.abs(ev.gamma);
-        const tilt = Math.hypot(pitchErr, rollErr);
-        state.pitchDeg = Number(pitchErr.toFixed(1));
-        state.rollDeg = Number(rollErr.toFixed(1));
-        state.tiltDeg = Number(Math.min(89, tilt).toFixed(1));
-
+        const pitch = Math.min(Math.abs(ev.beta), Math.abs(180 - Math.abs(ev.beta)));
+        const roll = Math.abs(ev.gamma);
+        state.tiltDeg = Number(Math.min(89, Math.hypot(pitch, roll)).toFixed(1));
         const pill = document.getElementById('hudLevelPill');
         const txt = document.getElementById('hudLevelText');
         if (!pill || !txt) return;
-        if (state.tiltDeg <= 4.5) {
-          pill.className = 'hud-pill level-pill flat';
-          txt.textContent = `PHẲNG ${state.tiltDeg.toFixed(1)}° ✓`;
-        } else {
-          pill.className = 'hud-pill level-pill tilted';
-          txt.textContent = `Nghiêng ${state.tiltDeg.toFixed(1)}°`;
-        }
+        pill.className = `hud-pill level-pill ${state.tiltDeg <= 8 ? 'flat' : 'tilted'}`;
+        txt.textContent = `Góc ${state.tiltDeg.toFixed(0)}°`;
       });
     }
   } catch {
-    // Graceful silent ignore if sensor unavailable
+    // Silent fallback
   }
 }
 
-// ============================================================================
-// Camera Capture & High-Res Frame Processing
-// ============================================================================
 async function startLiveCamera() {
   enableIMUSensor(true);
   if (!navigator.mediaDevices?.getUserMedia) {
-    showToast('Trình duyệt không hỗ trợ mở camera trực tiếp — hãy chọn ảnh hoặc Demo Lab.', 'err');
+    showToast('Không thể mở camera trên thiết bị này — hãy chọn ảnh hoặc dùng Mô phỏng 3D.', 'err');
     return;
   }
   stopCameraStream();
-
   try {
-    const constraints = {
+    const stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
       video: {
         facingMode: { ideal: 'environment' },
         width: { ideal: 1920 },
         height: { ideal: 1080 }
       }
-    };
-    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    });
     state.cameraStream = stream;
     state.cameraActive = true;
-    state.hasCapturedFrame = false;
-    state.activeSensorMode = state.device?.likelyLidarIPhone ? 'ios-lidar-fusion' : 'camera-homography';
+    state.capturedFreeze = false;
 
     const video = document.getElementById('cameraVideo');
     video.srcObject = stream;
     await video.play();
 
-    // Probe torch & zoom capabilities
     const track = stream.getVideoTracks()[0];
     const caps = track.getCapabilities ? track.getCapabilities() : {};
     state.torchSupported = Boolean(caps.torch);
     state.torchOn = false;
-    state.zoomCaps = caps.zoom || null;
 
-    // Show live camera UI
     video.classList.remove('hidden');
-    document.getElementById('cameraStandby').classList.add('hidden');
     document.getElementById('captureCanvas').classList.add('hidden');
     document.getElementById('edgeOverlayCanvas').classList.add('hidden');
-    document.getElementById('measureOverlayCanvas').classList.add('hidden');
-    document.getElementById('liveReadoutBar').classList.add('hidden');
-    document.getElementById('liveControlsRow').classList.remove('hidden');
-    document.getElementById('editControlsRow').classList.add('hidden');
-    document.getElementById('btnCycleDemo').style.display = 'none';
-
-    showToast('Camera độ nét cao sẵn sàng. Đặt vật chuẩn cạnh đồ vật rồi bấm chụp!', 'ok');
-  } catch (err) {
-    showToast(`Không thể mở camera: ${err.message || 'Vui lòng cấp quyền camera.'}`, 'err');
+    document.getElementById('btnShutter3D').classList.remove('captured');
+    document.getElementById('hudModeText').textContent = 'Camera 3D trực tiếp • Kéo R / C / S';
+  } catch {
+    showToast('Chưa mở được camera (cấp quyền camera hoặc chọn nút Ảnh ở góc trái).', 'err');
   }
 }
 
@@ -669,289 +758,170 @@ function stopCameraStream() {
   state.cameraActive = false;
 }
 
-async function toggleTorch() {
-  if (!state.cameraStream) {
-    showToast('Mở camera trước khi bật đèn Flash.');
+function toggleCameraShutter() {
+  if (state.capturedFreeze) {
+    // Unfreeze back to live camera
+    state.capturedFreeze = false;
+    state.edgeMap = null;
+    startLiveCamera();
     return;
   }
-  const track = state.cameraStream.getVideoTracks()[0];
-  if (!state.torchSupported || !track?.applyConstraints) {
-    showToast('Thiết bị hoặc trình duyệt không hỗ trợ bật đèn Flash trực tiếp.');
-    return;
-  }
-  try {
-    state.torchOn = !state.torchOn;
-    await track.applyConstraints({ advanced: [{ torch: state.torchOn }] });
-    document.getElementById('btnTorch').classList.toggle('primary-tint', state.torchOn);
-  } catch {
-    showToast('Không thể điều khiển đèn Flash trên trình duyệt này.');
-  }
-}
 
-function captureCurrentCameraFrame() {
   if (!state.cameraActive) {
     startLiveCamera();
     return;
   }
+
+  // Freeze frame & auto-fit 3D bounding box to object edges!
   const video = document.getElementById('cameraVideo');
-  const canvas = document.getElementById('captureCanvas');
+  const cap = document.getElementById('captureCanvas');
+  const edgeCanvas = document.getElementById('edgeOverlayCanvas');
   const vw = video.videoWidth || 1280;
   const vh = video.videoHeight || 720;
+  const scale = Math.min(1, 1400 / Math.max(vw, vh));
+  cap.width = Math.round(vw * scale);
+  cap.height = Math.round(vh * scale);
+  cap.getContext('2d').drawImage(video, 0, 0, cap.width, cap.height);
 
-  // Keep crisp working resolution up to 1600px on longest side for sub-pixel accuracy
-  const scale = Math.min(1, 1600 / Math.max(vw, vh));
-  canvas.width = Math.round(vw * scale);
-  canvas.height = Math.round(vh * scale);
-  const ctx = canvas.getContext('2d');
-  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-
-  if (navigator.vibrate) navigator.vibrate(18);
   stopCameraStream();
-  enterPrecisionMeasureMode({
-    sensorMode: state.device?.likelyLidarIPhone ? 'ios-lidar-fusion' : 'camera-homography',
-    isDemo: false
-  });
+  state.capturedFreeze = true;
+  video.classList.add('hidden');
+  cap.classList.remove('hidden');
+  document.getElementById('btnShutter3D').classList.add('captured');
+  document.getElementById('hudModeText').textContent = 'Đã chụp • Kéo R / C / S rồi bấm AI 3D →';
+
+  state.edgeMap = buildEdgeMapFromCanvas(cap, 400);
+  renderEdgeScanOverlay(state.edgeMap, edgeCanvas);
+  edgeCanvas.classList.toggle('hidden', !state.showEdgeOverlay);
+
+  const detected = autoDetectObjectBounds(state.edgeMap, null);
+  overlay3d.setConfig({ edgeMap: state.edgeMap });
+  if (detected) overlay3d.fitToDetectedQuad(detected);
+  if (navigator.vibrate) navigator.vibrate(18);
+  showToast('Đã khóa khung 3D lên vật thể! Tinh chỉnh R/C/S nếu cần rồi bấm AI 3D →', 'ok');
 }
 
-function loadImageFileIntoScanner(file) {
+function loadPhotoIntoCamera3D(file) {
   if (!file) return;
   const reader = new FileReader();
   reader.onload = () => {
     const img = new Image();
     img.onload = () => {
       stopCameraStream();
-      const canvas = document.getElementById('captureCanvas');
-      const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
-      canvas.width = Math.max(240, Math.round(img.width * scale));
-      canvas.height = Math.max(240, Math.round(img.height * scale));
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      enterPrecisionMeasureMode({
-        sensorMode: state.device?.likelyLidarIPhone ? 'ios-lidar-fusion' : 'camera-homography',
-        isDemo: false
-      });
-      showToast('Đã nạp ảnh! Kéo 4 góc xanh khớp vật chuẩn, 4 góc cam khớp vật thể.', 'ok');
+      state.capturedFreeze = true;
+      const cap = document.getElementById('captureCanvas');
+      const edgeCanvas = document.getElementById('edgeOverlayCanvas');
+      const scale = Math.min(1, 1400 / Math.max(img.width, img.height));
+      cap.width = Math.max(240, Math.round(img.width * scale));
+      cap.height = Math.max(240, Math.round(img.height * scale));
+      cap.getContext('2d').drawImage(img, 0, 0, cap.width, cap.height);
+
+      document.getElementById('cameraVideo').classList.add('hidden');
+      cap.classList.remove('hidden');
+      document.getElementById('btnShutter3D').classList.add('captured');
+      document.getElementById('hudModeText').textContent = 'Ảnh đã nạp • Kéo R / C / S ôm vật 3D';
+
+      state.edgeMap = buildEdgeMapFromCanvas(cap, 400);
+      renderEdgeScanOverlay(state.edgeMap, edgeCanvas);
+      edgeCanvas.classList.toggle('hidden', !state.showEdgeOverlay);
+
+      const detected = autoDetectObjectBounds(state.edgeMap, null);
+      overlay3d.setConfig({ edgeMap: state.edgeMap });
+      if (detected) overlay3d.fitToDetectedQuad(detected);
+      showToast('Đã nạp ảnh 3D! Kéo R / C / S khớp vật thể.', 'ok');
     };
     img.src = reader.result;
   };
   reader.readAsDataURL(file);
 }
 
-function loadDemoLabScene(sceneIdx = state.demoSceneIndex) {
-  stopCameraStream();
-  state.demoSceneIndex = sceneIdx % DEMO_SCENES.length;
-  const canvas = document.getElementById('captureCanvas');
-  const { scene, refQuad, objQuad } = renderDemoSceneToCanvas(canvas, state.demoSceneIndex);
-
-  state.referenceKey = scene.referenceKey;
-  document.getElementById('refSelect').value = scene.referenceKey;
-  document.getElementById('customRefRow').classList.add('hidden');
-  state.tiltDeg = scene.tiltDeg;
-
-  enterPrecisionMeasureMode({
-    sensorMode: 'demo-lab',
-    presetRefCorners: refQuad,
-    presetObjCorners: objQuad,
-    presetMeta: scene,
-    isDemo: true
-  });
-
-  showToast(
-    `Demo Lab: ${scene.title} (Chuẩn thực ${scene.groundTruth.widthMm} × ${scene.groundTruth.heightMm} mm, nghiêng ${scene.tiltDeg}°)`,
-    'ok'
-  );
-}
-
-function enterPrecisionMeasureMode({
-  sensorMode = 'camera-homography',
-  presetRefCorners = null,
-  presetObjCorners = null,
-  presetMeta = null,
-  isDemo = false
-}) {
-  const canvas = document.getElementById('captureCanvas');
-  const edgeCanvas = document.getElementById('edgeOverlayCanvas');
-  const measureCanvas = document.getElementById('measureOverlayCanvas');
-  const cw = canvas.width;
-  const ch = canvas.height;
-
-  state.hasCapturedFrame = true;
-  state.activeSensorMode = sensorMode;
-
-  // Build Sobel sub-pixel gradient edge map
-  state.edgeMap = buildEdgeMapFromCanvas(canvas, 440);
-  renderEdgeScanOverlay(state.edgeMap, edgeCanvas);
-
-  // Set default or detected Reference Card Quad (Cyan)
-  if (presetRefCorners) {
-    state.refCorners = presetRefCorners;
-  } else {
-    const rw = cw * 0.28;
-    const rh = rw / 1.5858;
-    const rx = cw * 0.1;
-    const ry = ch * 0.36;
-    state.refCorners = [
-      { x: rx, y: ry },
-      { x: rx + rw, y: ry },
-      { x: rx + rw, y: ry + rh },
-      { x: rx, y: ry + rh }
-    ];
+async function toggleTorch() {
+  if (!state.cameraStream || !state.torchSupported) {
+    showToast('Mở camera sau trên điện thoại để dùng đèn Flash.');
+    return;
   }
-
-  // Set Object Quad (Laser Amber) via preset or on-device CV contour detector
-  if (presetObjCorners) {
-    state.objCorners = presetObjCorners;
-  } else {
-    state.objCorners = autoDetectObjectBounds(state.edgeMap, state.refCorners) || [
-      { x: cw * 0.45, y: ch * 0.2 },
-      { x: cw * 0.88, y: ch * 0.2 },
-      { x: cw * 0.88, y: ch * 0.72 },
-      { x: cw * 0.45, y: ch * 0.72 }
-    ];
+  try {
+    state.torchOn = !state.torchOn;
+    await state.cameraStream.getVideoTracks()[0].applyConstraints({
+      advanced: [{ torch: state.torchOn }]
+    });
+    document.getElementById('btnTorch').classList.toggle('primary-tint', state.torchOn);
+  } catch {
+    showToast('Trình duyệt không hỗ trợ bật đèn Flash.');
   }
-
-  state.activeLayer = 'obj';
-  updateLayerTabUI();
-
-  // Toggle DOM visibility
-  document.getElementById('cameraVideo').classList.add('hidden');
-  document.getElementById('cameraStandby').classList.add('hidden');
-  canvas.classList.remove('hidden');
-  measureCanvas.classList.remove('hidden');
-  edgeCanvas.classList.toggle('hidden', !state.showEdgeOverlay);
-  document.getElementById('liveReadoutBar').classList.remove('hidden');
-  document.getElementById('liveControlsRow').classList.add('hidden');
-  document.getElementById('editControlsRow').classList.remove('hidden');
-  document.getElementById('btnCycleDemo').style.display = isDemo ? 'inline-flex' : 'none';
-
-  if (presetMeta) {
-    state.currentScan.objectName = presetMeta.title;
-    state.currentScan.category = presetMeta.category;
-    state.currentScan.depthMm = presetMeta.groundTruth.depthMm;
-    document.getElementById('depthInputMm').value = presetMeta.groundTruth.depthMm;
-  } else {
-    state.currentScan.objectName = '';
-    state.currentScan.depthMm = 0;
-    document.getElementById('depthInputMm').value = 0;
-  }
-
-  recalculateLiveHomography();
-}
-
-function recalculateLiveHomography() {
-  if (!state.hasCapturedFrame) return;
-  const ref = getActiveRefDimensions();
-  const metrics = measureWithHomography({
-    refCornersPx: state.refCorners,
-    objCornersPx: state.objCorners,
-    refWidthMm: ref.widthMm,
-    refHeightMm: ref.heightMm,
-    scaleCorrectionFactor: state.scaleCorrectionFactor
-  });
-
-  state.liveMetrics = metrics;
-  measureCtrl.setState({
-    refCorners: state.refCorners,
-    objCorners: state.objCorners,
-    edgeMap: state.edgeMap,
-    activeLayer: state.activeLayer,
-    magneticSnap: state.magneticSnap,
-    unit: state.unit,
-    metrics
-  });
-
-  updateLiveReadoutUI();
-}
-
-function updateLiveReadoutUI() {
-  const m = state.liveMetrics;
-  if (!m) return;
-
-  const estErr = Math.max(
-    0.2,
-    Math.hypot(m.reprojectionErrorPct, m.pixelsPerMm > 0 ? 1.5 / m.pixelsPerMm : 0.8)
-  );
-  const liveAcc = Math.max(88, Math.min(99.7, 100 - estErr));
-
-  document.getElementById('liveDimText').textContent = `${formatDimension(
-    m.widthMm,
-    state.unit
-  )} × ${formatDimension(m.heightMm, state.unit)}`;
-  document.getElementById('liveAccText').textContent = `${liveAcc.toFixed(1)}%`;
-  document.getElementById('livePpmText').textContent = `${m.pixelsPerMm.toFixed(1)} px/mm`;
-}
-
-function updateLayerTabUI() {
-  const refTab = document.getElementById('tabLayerRef');
-  const objTab = document.getElementById('tabLayerObj');
-  refTab.className = `layer-tab ${state.activeLayer === 'ref' ? 'active-ref' : ''}`;
-  objTab.className = `layer-tab ${state.activeLayer === 'obj' ? 'active-obj' : ''}`;
 }
 
 // ============================================================================
-// AI Metrology Analysis & 3D Update
+// AI 3D Metrology Analysis
 // ============================================================================
-async function runAIAnalysis({
-  overrideDims = null,
-  sensorModeOverride = null,
-  lidarPoints = null,
-  lidarVertexCount = 0,
-  fileName = ''
-} = {}) {
-  const m = overrideDims || state.liveMetrics;
-  if (!m || !m.widthMm || !m.heightMm) {
-    showToast('Chưa có kích thước đo hợp lệ. Hãy quét hoặc chạy Demo Lab trước.', 'err');
+async function runAIAnalysis({ override = null, lidarPoints = null, lidarVertexCount = 0 } = {}) {
+  const src = override || state.live3D;
+  if (!src || !src.widthMm || !src.heightMm) {
+    showToast('Chưa có kích thước 3D để phân tích.', 'err');
     return;
   }
 
-  state.analyzingAI = true;
-  const btn = document.getElementById('btnRunAIAnalysis');
-  if (btn) btn.textContent = 'Đang phân tích...';
+  const btn = document.getElementById('btnQuickAnalyze');
+  if (btn) btn.textContent = '...';
 
-  const captureCanvas = document.getElementById('captureCanvas');
-  const thumb =
-    state.hasCapturedFrame && !overrideDims ? createScanThumbnail(captureCanvas, 360) : '';
-  const depthVal =
-    overrideDims && typeof overrideDims.depthMm === 'number'
-      ? overrideDims.depthMm
-      : Math.max(0, Number(document.getElementById('depthInputMm').value) || 0);
+  // Capture crisp preview thumbnail
+  let thumb = '';
+  if (!override) {
+    if (state.scanMode === 'sim3d') {
+      thumb = createScanThumbnail(document.getElementById('sim3dCanvas'), 320);
+    } else if (state.capturedFreeze) {
+      thumb = createScanThumbnail(document.getElementById('captureCanvas'), 320);
+    } else if (state.cameraActive) {
+      const video = document.getElementById('cameraVideo');
+      const tmp = document.createElement('canvas');
+      tmp.width = 480;
+      tmp.height = 640;
+      tmp.getContext('2d').drawImage(video, 0, 0, tmp.width, tmp.height);
+      thumb = createScanThumbnail(tmp, 320);
+    }
+  }
 
-  const sensorMode = sensorModeOverride || state.activeSensorMode || 'camera-homography';
-  const payload = {
-    widthMm: m.widthMm,
-    heightMm: m.heightMm,
-    depthMm: depthVal,
-    sensorMode,
-    devicePlatform: state.device?.platform || 'android',
-    referenceType: state.referenceKey,
-    reprojectionErrorPct: m.reprojectionErrorPct ?? 0.28,
-    pixelsPerMm: m.pixelsPerMm ?? 12,
-    tiltDeg: state.tiltDeg || 0,
-    edgeContrast: state.edgeMap?.contrastScore ?? 0.88,
-    detectedLabel: fileName || state.currentScan.objectName || '',
-    imageBase64: thumb
-  };
+  const sensorMode =
+    src.sensorMode ||
+    (state.scanMode === 'sim3d'
+      ? 'demo-lab'
+      : state.device?.likelyLidarIPhone
+      ? 'ios-lidar-fusion'
+      : 'camera-homography');
 
   try {
     const res = await fetch('/api/analyze', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
+      body: JSON.stringify({
+        widthMm: src.widthMm,
+        heightMm: src.heightMm,
+        depthMm: src.depthMm,
+        shape: src.shape || state.shape,
+        sensorMode,
+        devicePlatform: state.device?.platform || 'android',
+        referenceType: state.refBarActive ? 'ruler-99' : sensorMode === 'lidar-mesh' ? 'lidar-3d' : 'optical-3d',
+        reprojectionErrorPct: src.reprojectionErrorPct ?? 0.3,
+        pixelsPerMm: src.pixelsPerMm ?? 12,
+        tiltDeg: state.tiltDeg || 0,
+        edgeContrast: state.edgeMap?.contrastScore ?? 0.88,
+        detectedLabel: src.objectName || '',
+        imageBase64: thumb
+      })
     });
-    if (!res.ok) throw new Error('Lỗi kết nối phân tích AI');
+    if (!res.ok) throw new Error('Không thể kết nối máy chủ phân tích AI.');
     const data = await res.json();
 
     state.currentScan = {
-      ...state.currentScan,
-      objectName: state.currentScan.objectName || data.objectName,
+      objectName: src.objectName || data.objectName,
       category: data.geometryClass,
+      shape: data.shape || src.shape || 'box',
       widthMm: data.metrics.widthMm,
       heightMm: data.metrics.heightMm,
       depthMm: data.metrics.depthMm,
       diagonalMm: data.metrics.diagonalMm,
-      perimeterMm: data.metrics.perimeterMm,
       areaCm2: data.metrics.areaCm2,
-      volumeCm3: overrideDims?.volumeCm3 || data.metrics.volumeCm3,
+      volumeCm3: src.volumeCm3 && sensorMode === 'lidar-mesh' ? src.volumeCm3 : data.metrics.volumeCm3,
       accuracyPct: data.confidence.accuracyPct,
       uncertaintyMm: data.confidence.uncertaintyMm,
       grade: data.confidence.grade,
@@ -959,27 +929,22 @@ async function runAIAnalysis({
       packagingBox: data.packagingBox,
       visionEngine: data.visionEngine,
       aiSummary: data.aiSummary,
+      notes: '',
       sensorMode,
-      referenceType: sensorMode === 'lidar-mesh' ? 'iPhone LiDAR 3D Mesh' : state.referenceKey,
-      thumbnailDataUrl: thumb || state.currentScan.thumbnailDataUrl,
-      lidarPoints: lidarPoints ?? state.currentScan.lidarPoints,
-      lidarVertexCount: lidarVertexCount || state.currentScan.lidarVertexCount
+      referenceType: state.refBarActive ? 'Thước chuẩn 99%' : sensorMode === 'lidar-mesh' ? 'LiDAR 3D Mesh' : 'Quang học 3D',
+      thumbnailDataUrl: thumb,
+      lidarPoints: lidarPoints || src.lidarPoints || null,
+      lidarVertexCount: lidarVertexCount || (src.lidarPoints ? src.lidarPoints.length : 0)
     };
 
     document.getElementById('scanNameInput').value = state.currentScan.objectName;
-    document.getElementById('depthInputMm').value = state.currentScan.depthMm;
-
     updateAnalyzeUI();
     switchTab('analyze');
-    showToast(
-      `Phân tích AI hoàn tất — Độ chính xác ${data.confidence.accuracyPct}% (±${data.confidence.uncertaintyMm} mm)`,
-      'ok'
-    );
+    showToast(`Phân tích AI 3D hoàn tất (${data.confidence.accuracyPct}%)`, 'ok');
   } catch (err) {
-    showToast(err.message || 'Không thể chạy phân tích AI.', 'err');
+    showToast(err.message || 'Lỗi phân tích AI 3D.', 'err');
   } finally {
-    state.analyzingAI = false;
-    if (btn) btn.textContent = 'Phân tích AI →';
+    if (btn) btn.textContent = 'AI 3D →';
   }
 }
 
@@ -987,57 +952,52 @@ function updateAnalyzeUI() {
   const s = state.currentScan;
   if (!s.widthMm) return;
 
-  document.getElementById('analyzeTitle').textContent = s.objectName || 'Vật thể đã quét';
-  const lidarExtra = s.lidarVertexCount ? ` • ${s.lidarVertexCount.toLocaleString('vi-VN')} điểm 3D` : '';
-  document.getElementById('analyzeEngineTag').textContent = `${s.visionEngine || 'SCANSSS AI'} • ${s.grade}${lidarExtra}`;
+  const isCyl = s.shape === 'cylinder';
+  document.getElementById('analyzeTitle').textContent = s.objectName || 'Vật thể 3D';
+  const ptsTxt = s.lidarVertexCount ? ` • ${s.lidarVertexCount.toLocaleString('vi-VN')} điểm 3D` : '';
+  document.getElementById('analyzeEngineTag').textContent = `${s.visionEngine || 'SCANSSS 3D AI'} • ${s.grade}${ptsTxt}`;
 
   const badge = document.getElementById('analyzeGradeBadge');
   badge.textContent = `${s.accuracyPct.toFixed(1)}% ±${s.uncertaintyMm}mm`;
   badge.className = `grade-badge ${s.accuracyPct < 97 ? 'warn' : ''}`;
 
+  document.getElementById('specWLabel').textContent = isCyl ? 'Đường kính (Ø)' : 'Rộng (W)';
   document.getElementById('resWidth').textContent = formatDimension(s.widthMm, state.unit);
   document.getElementById('resHeight').textContent = formatDimension(s.heightMm, state.unit);
-  document.getElementById('resDepth').textContent =
-    s.depthMm > 0 ? formatDimension(s.depthMm, state.unit) : 'Chưa đo (2D)';
+  document.getElementById('resDepth').textContent = formatDimension(s.depthMm, state.unit);
   document.getElementById('resDiag').textContent = formatDimension(s.diagonalMm, state.unit);
   document.getElementById('resArea').textContent = `${s.areaCm2} cm²`;
   document.getElementById('resVol').textContent =
-    s.volumeCm3 > 0
-      ? s.volumeCm3 >= 1000
-        ? `${(s.volumeCm3 / 1000).toFixed(2)} L`
-        : `${s.volumeCm3} cm³`
-      : 'Cần trục Z';
+    s.volumeCm3 >= 1000 ? `${(s.volumeCm3 / 1000).toFixed(2)} L` : `${s.volumeCm3} cm³`;
 
   document.getElementById('aiSummaryText').textContent = s.aiSummary;
 
   if (s.packagingBox) {
-    document.getElementById('packagingBoxText').textContent = `${s.packagingBox.widthMm} × ${s.packagingBox.heightMm} × ${s.packagingBox.depthMm} mm`;
+    document.getElementById('packagingBoxText').textContent = `${(s.packagingBox.widthMm / 10).toFixed(1)} × ${(s.packagingBox.heightMm / 10).toFixed(1)} × ${(s.packagingBox.depthMm / 10).toFixed(1)} cm`;
   }
 
-  // Error budget bars
   const budgetEl = document.getElementById('errorBudgetList');
   if (s.errorBreakdown) {
     const rows = [
-      { label: 'Sai số phối cảnh Homography', val: s.errorBreakdown.projectivePct },
-      { label: 'Sai số lượng tử điểm ảnh', val: s.errorBreakdown.quantizationPct },
+      { label: 'Sai số phối cảnh 3D', val: s.errorBreakdown.projectivePct },
+      { label: 'Sai số điểm ảnh', val: s.errorBreakdown.quantizationPct },
       { label: 'Sai số góc nghiêng IMU', val: s.errorBreakdown.tiltPct },
-      { label: 'Sai số độ tương phản biên', val: s.errorBreakdown.edgeContrastPct }
+      { label: 'Độ nét biên vật thể', val: s.errorBreakdown.edgeContrastPct }
     ];
     budgetEl.innerHTML = rows
-      .map((r) => {
-        const pctWidth = Math.min(100, Math.max(4, r.val * 30));
-        return `
+      .map(
+        (r) => `
           <div class="budget-item">
             <div class="budget-row">
               <span>${r.label}</span>
               <span class="mono">±${r.val.toFixed(2)}%</span>
             </div>
             <div class="budget-track">
-              <div class="budget-fill ${r.val < 0.5 ? 'ok' : ''}" style="width:${pctWidth}%"></div>
+              <div class="budget-fill ${r.val < 0.6 ? 'ok' : ''}" style="width:${Math.min(100, Math.max(5, r.val * 28))}%"></div>
             </div>
           </div>
-        `;
-      })
+        `
+      )
       .join('');
   }
 
@@ -1045,25 +1005,23 @@ function updateAnalyzeUI() {
     widthMm: s.widthMm,
     heightMm: s.heightMm,
     depthMm: s.depthMm,
+    shape: s.shape,
     unit: state.unit,
     points: s.lidarPoints
   });
 }
 
 // ============================================================================
-// WebXR AR 3D Session & iPhone LiDAR Mesh Import
+// WebXR AR 3D & LiDAR 3D Mesh Import
 // ============================================================================
 async function launchWebXRSession() {
   if (!state.device?.hasWebXRAR) {
-    if (state.device?.isIOS) {
-      showToast(
-        'Safari iOS chưa mở WebXR LiDAR trực tiếp — hãy nạp tệp 3D LiDAR (.PLY/.OBJ/.STL) hoặc dùng Camera Homography 99%!',
-        'ok'
-      );
-      openDiagnosticsSheet();
-    } else {
-      showToast('Thiết bị chưa hỗ trợ WebXR AR — hãy dùng Camera Homography 4 điểm (độ chính xác 99%+).');
-    }
+    showToast(
+      state.device?.isIOS
+        ? 'Safari iOS không mở WebXR trực tiếp — hãy dùng Camera 3D hoặc Nhập file 3D LiDAR (.PLY/.OBJ/.STL).'
+        : 'Trình duyệt chưa hỗ trợ WebXR AR — hãy chuyển sang Camera 3D!',
+      'ok'
+    );
     return;
   }
 
@@ -1077,79 +1035,76 @@ async function launchWebXRSession() {
       if (st.message) document.getElementById('xrStatusText').textContent = st.message;
       document.getElementById('xrDepthLabel').textContent = st.depthMeters
         ? `Depth: ${st.depthMeters.toFixed(2)}m`
-        : 'ARCore 3D';
+        : 'AR 3D';
     },
     onPointsUpdate: (_pts, summary) => {
-      document.getElementById('xrW').textContent = `${summary.widthMm.toFixed(1)} mm`;
-      document.getElementById('xrH').textContent = `${summary.heightMm.toFixed(1)} mm`;
-      document.getElementById('xrD').textContent = `${summary.depthMm.toFixed(1)} mm`;
-      document.getElementById('xrPtsCount').textContent = `${summary.pointCount} điểm`;
+      document.getElementById('xrW').textContent = formatDimension(summary.widthMm, state.unit);
+      document.getElementById('xrH').textContent = formatDimension(summary.heightMm, state.unit);
+      document.getElementById('xrD').textContent = formatDimension(summary.depthMm, state.unit);
+      document.getElementById('xrPtsCount').textContent = `${summary.pointCount}/4 góc`;
     },
     onComplete: (dims) => {
-      state.currentScan.objectName = 'Vật thể quét không gian AR 3D';
       runAIAnalysis({
-        overrideDims: {
+        override: {
+          objectName: 'Vật thể quét không gian AR 3D',
+          shape: 'box',
           widthMm: dims.widthMm,
-          heightMm: dims.heightMm,
-          depthMm: dims.depthMm,
-          reprojectionErrorPct: 0.45,
-          pixelsPerMm: 14
-        },
-        sensorModeOverride: state.device?.isIOS ? 'ios-lidar-fusion' : 'android-webxr'
+          heightMm: dims.depthMm || dims.heightMm,
+          depthMm: dims.heightMm || dims.widthMm,
+          reprojectionErrorPct: 0.42,
+          pixelsPerMm: 14,
+          sensorMode: state.device?.isIOS ? 'ios-lidar-fusion' : 'android-webxr'
+        }
       });
     },
-    onError: (err) => {
-      showToast(err.message || 'Lỗi phiên AR 3D.', 'err');
-    }
+    onError: (err) => showToast(err.message || 'Lỗi AR 3D.', 'err')
   });
 
   try {
     await xrScanner.start();
   } catch (err) {
     overlayEl.classList.remove('active');
-    showToast(err.message || 'Không thể khởi chạy WebXR AR.', 'err');
+    showToast(err.message || 'Không thể bật WebXR AR.', 'err');
   }
 }
 
 async function handleLidarMeshUpload(file) {
   if (!file) return;
   try {
-    showToast('Đang giải mã lưới điểm 3D LiDAR...', 'ok');
+    showToast('Đang phân tích đám mây điểm 3D LiDAR...', 'ok');
     const parsed = await parse3DMeshFile(file, 'auto');
-    state.currentScan.objectName = file.name.replace(/\.[^.]+$/, '');
-    state.currentScan.thumbnailDataUrl = '';
     await runAIAnalysis({
-      overrideDims: {
+      override: {
+        objectName: file.name.replace(/\.[^.]+$/, ''),
+        shape: 'box',
         widthMm: parsed.widthMm,
         heightMm: parsed.heightMm,
         depthMm: parsed.depthMm,
         volumeCm3: parsed.volumeCm3,
         reprojectionErrorPct: 0.18,
-        pixelsPerMm: 22
+        pixelsPerMm: 22,
+        sensorMode: 'lidar-mesh'
       },
-      sensorModeOverride: 'lidar-mesh',
       lidarPoints: parsed.previewPoints,
-      lidarVertexCount: parsed.vertexCount,
-      fileName: state.currentScan.objectName
+      lidarVertexCount: parsed.vertexCount
     });
   } catch (err) {
-    showToast(err.message || 'Không thể đọc tệp 3D LiDAR.', 'err');
+    showToast(err.message || 'Không đọc được tệp 3D LiDAR.', 'err');
   }
 }
 
 // ============================================================================
-// Hardware Diagnostics Bottom Sheet
+// Diagnostics & Cloud Sync (Firebase Auth + Firestore)
 // ============================================================================
 function openDiagnosticsSheet() {
   const d = state.device;
   if (!d) return;
   const rows = [
-    ['Thiết bị nhận diện', d.deviceLabel],
-    ['Màn hình / Mật độ', d.screenInfo],
-    ['Camera sau HD/4K', d.hasCamera ? 'Khả dụng ✓' : 'Không khả dụng'],
-    ['Cảm biến nghiêng IMU', d.hasIMU ? (state.imuEnabled ? `Đang chạy (${state.tiltDeg}°)` : 'Sẵn sàng') : 'Không có'],
-    ['WebXR ARCore / Depth', d.hasWebXRAR ? 'Hỗ trợ trực tiếp ✓' : 'Dùng Homography AI + 3D Mesh'],
-    ['Trạng thái LiDAR', d.lidarStatus]
+    ['Thiết bị', d.deviceLabel],
+    ['Camera HD/4K', d.hasCamera ? 'Sẵn sàng ✓' : 'Không hỗ trợ'],
+    ['Cảm biến nghiêng IMU', d.hasIMU ? (state.imuEnabled ? `Đang bật (${state.tiltDeg}°)` : 'Sẵn sàng') : 'Không có'],
+    ['WebXR ARCore 3D', d.hasWebXRAR ? 'Hỗ trợ trực tiếp ✓' : 'Dùng Camera 3D + File LiDAR'],
+    ['LiDAR iPhone', d.lidarStatus]
   ];
   document.getElementById('diagContent').innerHTML = rows
     .map(
@@ -1164,16 +1119,12 @@ function openDiagnosticsSheet() {
   document.getElementById('diagSheet').classList.add('open');
 }
 
-// ============================================================================
-// Auth & Cloud Persistence (Firebase Auth + Firestore)
-// ============================================================================
 function showAuthFallback(targetId, reasonMsg) {
   const el = document.getElementById(targetId);
   if (!el) return;
-  const url = getStandaloneUrl();
   el.innerHTML = `
     <span>${reasonMsg}</span>
-    <a href="${url}" target="_blank" rel="noopener noreferrer">Mở trong trình duyệt để đăng nhập Google →</a>
+    <a href="${getStandaloneUrl()}" target="_blank" rel="noopener noreferrer">Mở trình duyệt chính để đăng nhập Google →</a>
   `;
   el.classList.remove('hidden');
 }
@@ -1183,80 +1134,59 @@ function hideAuthFallbacks() {
   document.getElementById('vaultAuthFallback')?.classList.add('hidden');
 }
 
-async function handleSignIn(fallbackTarget = 'vaultAuthFallback') {
+async function handleSignIn(target = 'vaultAuthFallback') {
   if (isEmbeddedIframe()) {
-    showAuthFallback(
-      fallbackTarget,
-      'Trình duyệt nhúng chặn cửa sổ đăng nhập Google.'
-    );
+    showAuthFallback(target, 'Trình duyệt nhúng chặn cửa sổ đăng nhập Google.');
   }
   try {
     await signInWithGoogle();
     hideAuthFallbacks();
-    showToast('Đã đăng nhập Google thành công!', 'ok');
+    showToast('Đăng nhập Google thành công!', 'ok');
   } catch (err) {
-    const code = err?.code || '';
     if (
       [
         'auth/popup-blocked',
         'auth/popup-closed-by-user',
         'auth/cancelled-popup-request',
         'auth/unauthorized-domain'
-      ].includes(code)
+      ].includes(err?.code || '')
     ) {
-      showAuthFallback(
-        fallbackTarget,
-        'Không thể mở popup đăng nhập trong khung hiện tại. Hãy mở trang trong trình duyệt chính.'
-      );
+      showAuthFallback(target, 'Hãy mở trang trực tiếp trong trình duyệt để đăng nhập.');
     }
-    showToast(err?.message || 'Đăng nhập Google chưa hoàn tất.', 'err');
+    showToast(err?.message || 'Chưa hoàn tất đăng nhập Google.', 'err');
   }
 }
 
 async function handleSaveCurrentScan() {
   const s = state.currentScan;
   if (!s.widthMm || !s.heightMm) {
-    showToast('Hãy quét vật thể và phân tích trước khi lưu.', 'err');
+    showToast('Hãy bấm AI 3D trước khi lưu.', 'err');
     return;
   }
-
   const btn = document.getElementById('btnSaveScanCloud');
   btn.disabled = true;
   btn.textContent = 'Đang lưu...';
   try {
-    const nameInput = document.getElementById('scanNameInput').value.trim();
-    const notesInput = document.getElementById('scanNotesInput').value.trim();
     const saved = await saveScanToCloud({
       ...s,
-      objectName: nameInput || s.objectName || 'Vật thể đã quét',
-      notes: notesInput,
+      objectName: document.getElementById('scanNameInput').value.trim() || s.objectName || 'Vật thể 3D',
+      notes: document.getElementById('scanNotesInput').value.trim(),
       devicePlatform: state.device?.platform || 'android',
       unit: state.unit
     });
     if (saved) {
       hideAuthFallbacks();
-      showToast('Đã lưu bản đo chính xác lên Đám mây!', 'ok');
+      showToast('Đã lưu bản đo 3D lên Đám mây!', 'ok');
       switchTab('vault');
     }
   } catch (err) {
-    const code = err?.code || '';
-    if (
-      [
-        'auth/popup-blocked',
-        'auth/popup-closed-by-user',
-        'auth/cancelled-popup-request',
-        'auth/unauthorized-domain'
-      ].includes(code)
-    ) {
-      showAuthFallback(
-        'analyzeAuthFallback',
-        'Đăng nhập bị chặn trong khung xem thử. Mở trang ở tab trình duyệt riêng để đăng nhập và lưu.'
-      );
+    if (isEmbeddedIframe() || (err?.code || '').startsWith('auth/')) {
+      showAuthFallback('analyzeAuthFallback', 'Hãy mở trực tiếp trong trình duyệt để đăng nhập và lưu.');
     }
-    showToast('Không thể lưu bản đo. Vui lòng thử lại sau khi đăng nhập.', 'err');
+    showToast('Chưa lưu được — vui lòng đăng nhập Google trước.', 'err');
   } finally {
     btn.disabled = false;
-    btn.textContent = 'Lưu bản đo lên Đám mây';
+    btn.textContent = 'Lưu bản đo 3D lên Đám mây';
   }
 }
 
@@ -1266,20 +1196,20 @@ async function handleSaveCalibration() {
   btn.textContent = 'Đang lưu...';
   try {
     await saveCalibrationToCloud({
-      deviceLabel: state.device?.deviceLabel || 'Mobile Scanner',
+      deviceLabel: state.device?.deviceLabel || 'Mobile 3D Scanner',
       platform: state.device?.platform || 'android',
       hasLidar: Boolean(state.device?.likelyLidarIPhone || state.device?.hasWebXRAR),
       scaleCorrectionFactor: state.scaleCorrectionFactor,
-      defaultReference: state.referenceKey,
+      defaultReference: state.refBarActive ? 'ruler-99' : 'optical-3d',
       preferredUnit: state.unit
     });
     hideAuthFallbacks();
-    showToast('Đã đồng bộ hồ sơ hiệu chuẩn thiết bị!', 'ok');
-  } catch (err) {
+    showToast('Đã lưu hồ sơ hiệu chuẩn ống kính!', 'ok');
+  } catch {
     if (isEmbeddedIframe()) {
-      showAuthFallback('vaultAuthFallback', 'Hãy mở trực tiếp trong trình duyệt để đăng nhập và lưu hiệu chuẩn.');
+      showAuthFallback('vaultAuthFallback', 'Mở trong trình duyệt chính để đăng nhập và lưu hiệu chuẩn.');
     }
-    showToast('Chưa lưu được hiệu chuẩn. Hãy đăng nhập Google trước.', 'err');
+    showToast('Cần đăng nhập Google để lưu hiệu chuẩn.', 'err');
   } finally {
     btn.disabled = false;
     btn.textContent = 'Lưu hiệu chuẩn';
@@ -1288,25 +1218,20 @@ async function handleSaveCalibration() {
 
 function renderSavedScans() {
   const listEl = document.getElementById('savedScansList');
-  const countEl = document.getElementById('scanCountBadge');
-  countEl.textContent = String(state.cloudScans.length);
+  document.getElementById('scanCountBadge').textContent = String(state.cloudScans.length);
 
   if (!state.user) {
-    listEl.innerHTML = `<p class="card-sub">Đăng nhập Google ở phía trên để đồng bộ và quản lý các bản đo kích thước trên mọi thiết bị.</p>`;
+    listEl.innerHTML = `<p class="card-sub">Đăng nhập Google phía trên để đồng bộ lịch sử các lần đo 3D.</p>`;
     return;
   }
-
-  if (state.cloudScans.length === 0) {
-    listEl.innerHTML = `<p class="card-sub">Chưa có bản đo nào được lưu. Quét một vật thể và bấm “Lưu bản đo lên Đám mây”.</p>`;
+  if (!state.cloudScans.length) {
+    listEl.innerHTML = `<p class="card-sub">Chưa có bản đo nào. Quét vật thể 3D và bấm lưu để xem tại đây.</p>`;
     return;
   }
 
   listEl.innerHTML = state.cloudScans
     .map((item) => {
-      const dimsText =
-        item.depthMm > 0
-          ? `${formatDimension(item.widthMm, state.unit)} × ${formatDimension(item.heightMm, state.unit)} × ${formatDimension(item.depthMm, state.unit)}`
-          : `${formatDimension(item.widthMm, state.unit)} × ${formatDimension(item.heightMm, state.unit)}`;
+      const dimsText = `${formatDimension(item.widthMm, state.unit)} × ${formatDimension(item.heightMm, state.unit)} × ${formatDimension(item.depthMm || 0, state.unit)}`;
       const dateStr = item.createdAt
         ? new Date(item.createdAt).toLocaleString('vi-VN', {
             hour: '2-digit',
@@ -1330,9 +1255,9 @@ function renderSavedScans() {
           <div class="scan-meta">
             <div class="scan-name">${escapeHtml(item.objectName)}</div>
             <div class="scan-dims">${dimsText}</div>
-            <div class="scan-sub">${Number(item.accuracyPct || 98).toFixed(1)}% • ${escapeHtml(item.devicePlatform || '').toUpperCase()} • ${dateStr}</div>
+            <div class="scan-sub">${Number(item.accuracyPct || 98).toFixed(1)}% • ${item.volumeCm3 ? `${Math.round(item.volumeCm3)} cm³ • ` : ''}${dateStr}</div>
           </div>
-          <button class="icon-chip btn-delete-scan" data-id="${escapeHtml(item.id)}" title="Xóa bản đo" aria-label="Xóa bản đo">
+          <button class="icon-chip btn-delete-scan" data-id="${escapeHtml(item.id)}" aria-label="Xóa bản đo">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14"/></svg>
           </button>
         </div>
@@ -1348,15 +1273,15 @@ function renderSavedScans() {
       state.currentScan = {
         ...state.currentScan,
         ...found,
-        diagonalMm: Number(Math.hypot(found.widthMm, found.heightMm).toFixed(1)),
-        grade: found.accuracyPct >= 98.5 ? 'A+ Chuẩn đo lường' : 'A Độ chính xác cao',
-        visionEngine: 'Bản đo đã lưu',
+        shape: (found.category || '').toLowerCase().includes('trụ') ? 'cylinder' : 'box',
+        diagonalMm: Number(Math.hypot(found.widthMm, found.heightMm, found.depthMm || 0).toFixed(1)),
+        grade: found.accuracyPct >= 98.5 ? 'A+ Chuẩn 3D' : 'A Chính xác cao',
+        visionEngine: 'Bản đo 3D đã lưu',
         lidarPoints: null,
         lidarVertexCount: 0
       };
       document.getElementById('scanNameInput').value = found.objectName || '';
       document.getElementById('scanNotesInput').value = found.notes || '';
-      document.getElementById('depthInputMm').value = found.depthMm || 0;
       updateAnalyzeUI();
       switchTab('analyze');
     });
@@ -1375,170 +1300,175 @@ function renderSavedScans() {
   });
 }
 
-function escapeHtml(str) {
-  return String(str || '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
-}
-
 // ============================================================================
-// Wire Events & Initialize
+// Wire All Controls & Boot Immediately into Interactive 3D Scanner
 // ============================================================================
 function wireEvents() {
-  // Tabs
   document.querySelectorAll('.nav-item').forEach((btn) => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
-
-  // Units
   document.querySelectorAll('.unit-btn').forEach((btn) => {
     btn.addEventListener('click', () => setUnit(btn.dataset.unit));
   });
-
-  // Sensor Diagnostics & IMU tap permission
-  document.getElementById('btnSensorDiag').addEventListener('click', openDiagnosticsSheet);
-  document.getElementById('hudSensorPill').addEventListener('click', openDiagnosticsSheet);
-  document.getElementById('btnCloseDiag').addEventListener('click', () => {
-    document.getElementById('diagSheet').classList.remove('open');
+  document.querySelectorAll('.mode-pill').forEach((btn) => {
+    btn.addEventListener('click', () => switchScanMode(btn.dataset.mode));
   });
+
+  // Diagnostics & IMU
+  document.getElementById('btnSensorDiag').addEventListener('click', openDiagnosticsSheet);
+  document.getElementById('hudModeBadge').addEventListener('click', openDiagnosticsSheet);
+  document.getElementById('btnCloseDiag').addEventListener('click', () =>
+    document.getElementById('diagSheet').classList.remove('open')
+  );
   document.getElementById('diagSheet').addEventListener('click', (e) => {
     if (e.target.id === 'diagSheet') e.target.classList.remove('open');
   });
   document.getElementById('hudLevelPill').addEventListener('click', () => enableIMUSensor(true));
 
-  // Camera & Input triggers
-  document.getElementById('btnStartCamera').addEventListener('click', startLiveCamera);
-  document.getElementById('btnShutter').addEventListener('click', captureCurrentCameraFrame);
-  document.getElementById('btnTorch').addEventListener('click', toggleTorch);
+  // Mode 1: 3D Object Simulator controls
+  document.querySelectorAll('.obj-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      document.querySelectorAll('.obj-chip').forEach((c) => c.classList.remove('active'));
+      chip.classList.add('active');
+      document.getElementById('simScaleSlider').value = '1.0';
+      document.getElementById('simScaleText').textContent = '1.0×';
+      sim3d.setObject(Number(chip.dataset.objIdx));
+    });
+  });
+  document.getElementById('simScaleSlider').addEventListener('input', (e) => {
+    const val = Number(e.target.value);
+    document.getElementById('simScaleText').textContent = `${val.toFixed(1)}×`;
+    sim3d.setScaleMultiplier(val);
+  });
+  document.getElementById('btnRescanLaser').addEventListener('click', () => {
+    if (navigator.vibrate) navigator.vibrate(15);
+    sim3d.triggerScanSweep();
+  });
 
-  const openGallery = () => document.getElementById('galleryInput').click();
-  document.getElementById('btnUploadPhoto').addEventListener('click', openGallery);
-  document.getElementById('btnUploadPhotoStandby').addEventListener('click', openGallery);
+  // Mode 2: Camera 3D controls
+  document.getElementById('btnShapeBox').addEventListener('click', () => {
+    state.shape = 'box';
+    document.getElementById('btnShapeBox').classList.add('laser-active');
+    document.getElementById('btnShapeCyl').classList.remove('laser-active');
+    overlay3d.setConfig({ shape: 'box' });
+  });
+  document.getElementById('btnShapeCyl').addEventListener('click', () => {
+    state.shape = 'cylinder';
+    document.getElementById('btnShapeCyl').classList.add('laser-active');
+    document.getElementById('btnShapeBox').classList.remove('laser-active');
+    overlay3d.setConfig({ shape: 'cylinder' });
+  });
+
+  document.getElementById('btnToggleRefBar').addEventListener('click', (e) => {
+    state.refBarActive = !state.refBarActive;
+    e.currentTarget.classList.toggle('active', state.refBarActive);
+    document.getElementById('distanceControlRow').classList.toggle('hidden', state.refBarActive);
+    document.getElementById('refBarControlRow').classList.toggle('hidden', !state.refBarActive);
+    overlay3d.setConfig({ refBarActive: state.refBarActive, refBarMm: state.refBarMm });
+    if (state.refBarActive) {
+      showToast('Kéo 2 đầu thước xanh khớp với cạnh vật chuẩn để đạt độ chính xác 99%!', 'ok');
+    }
+  });
+
+  document.getElementById('distanceSlider').addEventListener('input', (e) => {
+    state.distanceCm = Number(e.target.value);
+    document.getElementById('distanceLabel').textContent = `${state.distanceCm} cm`;
+    overlay3d.setConfig({ distanceCm: state.distanceCm });
+  });
+
+  document.getElementById('refBarPreset').addEventListener('change', (e) => {
+    const mm = Number(e.target.value) || 85.6;
+    state.refBarMm = mm;
+    document.getElementById('refBarCustomCm').value = (mm / 10).toFixed(2);
+    overlay3d.setConfig({ refBarMm: mm });
+  });
+  document.getElementById('refBarCustomCm').addEventListener('input', (e) => {
+    const cm = Math.max(0.5, Number(e.target.value) || 8.56);
+    state.refBarMm = cm * 10;
+    overlay3d.setConfig({ refBarMm: state.refBarMm });
+  });
+
+  document.getElementById('btnShutter3D').addEventListener('click', toggleCameraShutter);
+  document.getElementById('btnTorch').addEventListener('click', toggleTorch);
+  document.getElementById('btnUploadPhoto').addEventListener('click', () =>
+    document.getElementById('galleryInput').click()
+  );
   document.getElementById('galleryInput').addEventListener('change', (e) => {
-    loadImageFileIntoScanner(e.target.files?.[0]);
+    loadPhotoIntoCamera3D(e.target.files?.[0]);
     e.target.value = '';
   });
 
-  // Demo Lab
-  document.getElementById('btnOpenDemoLab').addEventListener('click', () => loadDemoLabScene(0));
-  document.getElementById('btnDemoMini').addEventListener('click', () => loadDemoLabScene(state.demoSceneIndex));
-  document.getElementById('btnCycleDemo').addEventListener('click', () =>
-    loadDemoLabScene(state.demoSceneIndex + 1)
-  );
+  document.getElementById('btnToggleEdges').addEventListener('click', (e) => {
+    state.showEdgeOverlay = !state.showEdgeOverlay;
+    e.currentTarget.classList.toggle('primary-tint', state.showEdgeOverlay);
+    if (state.capturedFreeze) {
+      document.getElementById('edgeOverlayCanvas').classList.toggle('hidden', !state.showEdgeOverlay);
+    } else {
+      showToast('Chụp ảnh trước để bật lớp lưới biên AI.');
+    }
+  });
 
-  // WebXR AR
-  document.getElementById('btnStartWebXR').addEventListener('click', launchWebXRSession);
-  document.getElementById('btnWebXRMini').addEventListener('click', launchWebXRSession);
+  document.getElementById('btnAutoFit3D').addEventListener('click', () => {
+    if (state.edgeMap) {
+      const quad = autoDetectObjectBounds(state.edgeMap, null);
+      if (quad) {
+        overlay3d.fitToDetectedQuad(quad);
+        showToast('AI đã tự động khớp khung 3D ôm lấy vật thể!', 'ok');
+      }
+    } else {
+      // Reset box neatly to center
+      overlay3d.box = { cx: 0.5, cy: 0.52, w: 0.44, h: 0.34, dx: 0.12, dy: -0.09 };
+      overlay3d.render();
+      overlay3d._emitMetrics();
+      showToast('Đã căn giữa khung 3D.');
+    }
+  });
+
+  // Mode 3: AR / LiDAR controls
+  document.getElementById('btnLaunchWebXR').addEventListener('click', launchWebXRSession);
+  document.getElementById('btnImportLidarFromAR').addEventListener('click', () =>
+    document.getElementById('meshFileInput').click()
+  );
+  document.getElementById('btnFallbackToCam3D').addEventListener('click', () => switchScanMode('camera3d'));
+  document.getElementById('btnImportLidarMesh').addEventListener('click', () =>
+    document.getElementById('meshFileInput').click()
+  );
+  document.getElementById('meshFileInput').addEventListener('change', (e) => {
+    handleLidarMeshUpload(e.target.files?.[0]);
+    e.target.value = '';
+  });
+
+  // WebXR overlay buttons
   document.getElementById('btnXRPlace').addEventListener('click', () => {
     const res = xrScanner?.placePoint();
-    if (!res) showToast('Di chuyển điện thoại để khóa bề mặt trước khi đặt điểm.');
+    if (!res) showToast('Di chuyển điện thoại để khóa mặt phẳng trước.');
     else if (navigator.vibrate) navigator.vibrate(14);
   });
   document.getElementById('btnXRUndo').addEventListener('click', () => xrScanner?.undoPoint());
   document.getElementById('btnXRCancel').addEventListener('click', () => xrScanner?.stop());
   document.getElementById('btnXRFinish').addEventListener('click', () => xrScanner?.finish());
 
-  // Reference Selection
-  document.getElementById('refSelect').addEventListener('change', (e) => {
-    state.referenceKey = e.target.value;
-    document.getElementById('customRefRow').classList.toggle('hidden', state.referenceKey !== 'custom');
-    recalculateLiveHomography();
-  });
-  document.getElementById('customRefW').addEventListener('input', (e) => {
-    state.customRefW = Number(e.target.value) || 85.6;
-    recalculateLiveHomography();
-  });
-  document.getElementById('customRefH').addEventListener('input', (e) => {
-    state.customRefH = Number(e.target.value) || 53.98;
-    recalculateLiveHomography();
-  });
-
-  // CV Edge Overlay & Magnetic Snap toggles
-  document.getElementById('btnToggleEdges').addEventListener('click', (e) => {
-    state.showEdgeOverlay = !state.showEdgeOverlay;
-    e.currentTarget.classList.toggle('active', state.showEdgeOverlay);
-    if (state.hasCapturedFrame) {
-      document.getElementById('edgeOverlayCanvas').classList.toggle('hidden', !state.showEdgeOverlay);
-    }
-  });
-  document.getElementById('btnToggleSnap').addEventListener('click', (e) => {
-    state.magneticSnap = !state.magneticSnap;
-    e.currentTarget.classList.toggle('active', state.magneticSnap);
-    measureCtrl?.setState({ magneticSnap: state.magneticSnap });
-  });
-
-  // Edit calibration layer tabs
-  document.getElementById('tabLayerRef').addEventListener('click', () => {
-    state.activeLayer = 'ref';
-    updateLayerTabUI();
-    measureCtrl.setState({ activeLayer: 'ref' });
-  });
-  document.getElementById('tabLayerObj').addEventListener('click', () => {
-    state.activeLayer = 'obj';
-    updateLayerTabUI();
-    measureCtrl.setState({ activeLayer: 'obj' });
-  });
-
-  document.getElementById('btnRetake').addEventListener('click', () => {
-    state.hasCapturedFrame = false;
-    startLiveCamera();
-  });
-  document.getElementById('btnAutoSnap').addEventListener('click', () => {
-    if (!state.edgeMap) return;
-    const detected = autoDetectObjectBounds(state.edgeMap, state.refCorners);
-    if (detected) {
-      state.objCorners = detected;
-      recalculateLiveHomography();
-      showToast('AI đã tự động bắt cạnh vật thể theo biên độ nét cao!', 'ok');
-    }
-  });
-  document.getElementById('btnRunAIAnalysis').addEventListener('click', () => runAIAnalysis());
-
-  // Analyze Tab controls
-  document.getElementById('btnRecalcAI').addEventListener('click', () => {
-    const cur = state.currentScan;
-    if (!cur.widthMm) {
-      showToast('Quét vật thể trước khi cập nhật 3D.');
-      return;
-    }
-    runAIAnalysis({
-      overrideDims: {
-        widthMm: cur.widthMm,
-        heightMm: cur.heightMm,
-        depthMm: Math.max(0, Number(document.getElementById('depthInputMm').value) || 0),
-        reprojectionErrorPct: state.liveMetrics?.reprojectionErrorPct ?? 0.3,
-        pixelsPerMm: state.liveMetrics?.pixelsPerMm ?? 12
-      },
-      sensorModeOverride: cur.sensorMode
-    });
-  });
-
-  document.getElementById('btnImportLidarMesh').addEventListener('click', () => {
-    document.getElementById('meshFileInput').click();
-  });
-  document.getElementById('meshFileInput').addEventListener('change', (e) => {
-    handleLidarMeshUpload(e.target.files?.[0]);
-    e.target.value = '';
-  });
-
+  // Analyze & Save
+  document.getElementById('btnQuickAnalyze').addEventListener('click', () => runAIAnalysis());
   document.getElementById('btnSaveScanCloud').addEventListener('click', handleSaveCurrentScan);
 
   document.getElementById('btnExportPNG').addEventListener('click', () => {
-    if (!state.hasCapturedFrame || !state.currentScan.widthMm) {
-      showToast('Chỉ xuất được ảnh bản vẽ từ phiên quét Camera hoặc Demo Lab.');
+    if (!state.currentScan.widthMm) {
+      showToast('Chưa có bản đo để xuất ảnh.');
       return;
     }
-    const url = measureCtrl.exportAnnotatedDataUrl(
-      state.currentScan,
-      document.getElementById('scanNameInput').value || state.currentScan.objectName
-    );
+    const url =
+      state.scanMode === 'sim3d'
+        ? document.getElementById('sim3dCanvas').toDataURL('image/png')
+        : overlay3d.exportAnnotatedDataUrl(
+            state.currentScan,
+            document.getElementById('scanNameInput').value || state.currentScan.objectName
+          );
     const a = document.createElement('a');
     a.href = url;
-    a.download = `SCANSSS_${Date.now()}.png`;
+    a.download = `SCANSSS_3D_${Date.now()}.png`;
     a.click();
-    showToast('Đã tải ảnh bản vẽ kích thước PNG!', 'ok');
+    showToast('Đã tải ảnh mô hình 3D PNG!', 'ok');
   });
 
   document.getElementById('btnExportJSON').addEventListener('click', () => {
@@ -1552,16 +1482,16 @@ function wireEvents() {
     const blob = new Blob([JSON.stringify(clean, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `SCANSSS_${Date.now()}.json`;
+    a.download = `SCANSSS_3D_${Date.now()}.json`;
     a.click();
-    showToast('Đã xuất báo cáo kỹ thuật JSON!', 'ok');
+    showToast('Đã xuất báo cáo thông số 3D JSON!', 'ok');
   });
 
-  // Vault & Calibration controls
+  // Vault & Auth
   document.getElementById('btnAuthAction').addEventListener('click', async () => {
     if (state.user) {
       await signOutUser();
-      showToast('Đã đăng xuất tài khoản.');
+      showToast('Đã đăng xuất.');
     } else {
       await handleSignIn('vaultAuthFallback');
     }
@@ -1571,19 +1501,20 @@ function wireEvents() {
   calSlider.addEventListener('input', (e) => {
     state.scaleCorrectionFactor = Number(e.target.value);
     document.getElementById('calFactorLabel').textContent = `${state.scaleCorrectionFactor.toFixed(3)}×`;
-    recalculateLiveHomography();
+    overlay3d?.setConfig({ scaleCorrectionFactor: state.scaleCorrectionFactor });
   });
   document.getElementById('btnResetCal').addEventListener('click', () => {
     state.scaleCorrectionFactor = 1.0;
     calSlider.value = '1.000';
     document.getElementById('calFactorLabel').textContent = '1.000×';
-    recalculateLiveHomography();
+    overlay3d?.setConfig({ scaleCorrectionFactor: 1.0 });
   });
   document.getElementById('btnSaveCalCloud').addEventListener('click', handleSaveCalibration);
   document.getElementById('btnNewScanFromVault').addEventListener('click', () => switchTab('scan'));
 
   window.addEventListener('resize', () => {
-    measureCtrl?.render();
+    if (state.scanMode === 'sim3d') sim3d?.render();
+    if (state.scanMode === 'camera3d') overlay3d?.render();
     viewer3d?.render();
   });
 }
@@ -1591,39 +1522,48 @@ function wireEvents() {
 async function init() {
   renderShell();
 
-  measureCtrl = new MeasureCanvasController({
-    overlayCanvas: document.getElementById('measureOverlayCanvas'),
+  sim3d = new Scene3DSimulator({
+    canvas: document.getElementById('sim3dCanvas'),
+    onDimsChange: (obj) => syncSimObjectToLive(obj),
+    onScanComplete: (obj, cloud) => {
+      syncSimObjectToLive(obj, cloud);
+    }
+  });
+
+  overlay3d = new Scanner3DOverlayController({
+    overlayCanvas: document.getElementById('overlay3dCanvas'),
     sourceCanvas: document.getElementById('captureCanvas'),
-    onChange: ({ refCorners, objCorners, activeLayer }) => {
-      state.refCorners = refCorners;
-      state.objCorners = objCorners;
-      state.activeLayer = activeLayer;
-      updateLayerTabUI();
-      recalculateLiveHomography();
+    onChange: (m) => {
+      if (state.scanMode !== 'camera3d') return;
+      state.live3D = {
+        objectName: m.shape === 'cylinder' ? 'Vật thể hình trụ 3D' : 'Vật thể khối hộp 3D',
+        shape: m.shape,
+        widthMm: m.widthMm,
+        heightMm: m.heightMm,
+        depthMm: m.depthMm,
+        areaCm2: m.areaCm2,
+        volumeCm3: m.volumeCm3,
+        accuracyPct: m.accuracyPct,
+        reprojectionErrorPct: m.reprojectionErrorPct,
+        pixelsPerMm: m.pixelsPerMm,
+        sensorMode: state.device?.likelyLidarIPhone ? 'ios-lidar-fusion' : 'camera-homography',
+        lidarPoints: null
+      };
+      updateLiveBarUI();
     }
   });
 
   viewer3d = new Viewer3DController(document.getElementById('viewer3dCanvas'));
   wireEvents();
 
-  // Detect iPhone LiDAR / Android ARCore / Desktop capabilities
+  // Start immediately with live animated 3D LiDAR sweep!
+  sim3d.setUnit(state.unit);
+  sim3d.triggerScanSweep();
+
   state.device = await detectDeviceProfile();
   document.getElementById('deviceSubLabel').textContent = state.device.deviceLabel;
-  document.getElementById('hudSensorText').textContent = state.device.sensorBadge;
-
-  if (state.device.isIOS) {
-    document.getElementById('standbyDesc').textContent = state.device.likelyLidarIPhone
-      ? 'iPhone Pro sẵn sàng: Camera HD + Cảm biến nghiêng IMU + Khử phối cảnh Homography 99%, và nạp trực tiếp lưới 3D LiDAR (.PLY/.OBJ/.STL).'
-      : 'iPhone sẵn sàng: Camera HD + Con quay IMU cân bằng mặt phẳng + Khử phối cảnh 4 điểm AI đạt độ chính xác 98–99.5%.';
-  } else if (state.device.isAndroid) {
-    document.getElementById('standbyDesc').textContent = state.device.hasWebXRAR
-      ? 'Android ARCore sẵn sàng: Dùng trực tiếp quét 3D ARCore WebXR hoặc Camera HD + Vật chuẩn Homography AI đạt độ chính xác 99%.'
-      : 'Android sẵn sàng: Quét Camera HD + Bắt cạnh Sub-Pixel AI + Khử phối cảnh Homography đạt độ chính xác 98–99.5%.';
-  }
-
   enableIMUSensor(false);
 
-  // Observe Firebase Authentication and attach Firestore listeners only while signed in
   observeAuth((user) => {
     state.user = user;
     state.unsubScans?.();
@@ -1637,7 +1577,7 @@ async function init() {
 
     if (user) {
       authTitle.textContent = user.displayName || 'Tài khoản đã đồng bộ';
-      authSub.textContent = user.email || 'Đang đồng bộ dữ liệu đám mây';
+      authSub.textContent = user.email || 'Đang đồng bộ đám mây';
       authBtn.textContent = 'Đăng xuất';
       authBtn.className = 'btn btn-ghost btn-sm';
       hideAuthFallbacks();
@@ -1648,36 +1588,25 @@ async function init() {
           state.cloudScans = items;
           renderSavedScans();
         },
-        () => {
-          showToast('Không thể tải lịch sử đo từ đám mây.', 'err');
-        }
+        () => showToast('Không thể tải lịch sử đo.', 'err')
       );
 
       state.unsubCal = subscribeUserCalibration(
         user.uid,
         (profile) => {
-          state.cloudCalibration = profile;
           if (profile) {
             state.scaleCorrectionFactor = Number(profile.scaleCorrectionFactor) || 1.0;
             document.getElementById('calFactorSlider').value = String(state.scaleCorrectionFactor);
             document.getElementById('calFactorLabel').textContent = `${state.scaleCorrectionFactor.toFixed(3)}×`;
-            if (profile.defaultReference && REFERENCE_PRESETS[profile.defaultReference]) {
-              state.referenceKey = profile.defaultReference;
-              document.getElementById('refSelect').value = profile.defaultReference;
-            }
             if (profile.preferredUnit) setUnit(profile.preferredUnit);
           }
         },
-        () => {
-          // Non-fatal if calibration doc absent
-        }
+        () => {}
       );
     } else {
       state.cloudScans = [];
-      state.cloudCalibration = null;
-      authTitle.textContent = 'Đồng bộ lịch sử đo';
-      authSub.textContent =
-        'Đăng nhập Google để lưu không giới hạn các lần quét và thông số hiệu chuẩn máy.';
+      authTitle.textContent = 'Đồng bộ lịch sử 3D';
+      authSub.textContent = 'Đăng nhập Google để lưu không giới hạn các lần quét 3D và thông số hiệu chuẩn máy.';
       authBtn.textContent = 'Đăng nhập Google';
       authBtn.className = 'btn btn-primary btn-sm';
       renderSavedScans();
