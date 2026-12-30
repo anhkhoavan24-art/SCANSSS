@@ -1,0 +1,18 @@
+{
+  "name": "SCANSSS — Precision Object Scanner",
+  "short_name": "SCANSSS",
+  "description": "Quét chi tiết đồ vật và phân tích kích thước chuẩn 98-100% trên điện thoại Android & iPhone (Camera + LiDAR + AI)",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#090B0E",
+  "theme_color": "#090B0E",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

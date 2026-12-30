@@ -1,0 +1,206 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// 1. Collection scans/{scanId} (auto-ID) -> fields:
+//    - ownerId: string (required, immutable, 1..128 chars, == request.auth.uid)
+//    - objectName: string (required, 1..120 chars)
+//    - category: string (required, 0..60 chars)
+//    - widthMm: number (required, > 0 && <= 50000)
+//    - heightMm: number (required, > 0 && <= 50000)
+//    - depthMm: number (required, >= 0 && <= 50000)
+//    - areaCm2: number (required, >= 0 && <= 25000000)
+//    - volumeCm3: number (required, >= 0 && <= 1250000000)
+//    - accuracyPct: number (required, >= 0 && <= 100)
+//    - uncertaintyMm: number (required, >= 0 && <= 5000)
+//    - sensorMode: string (required, enum: ios-lidar-fusion|android-webxr|camera-homography|lidar-mesh|demo-lab)
+//    - devicePlatform: string (required, enum: ios|android|desktop)
+//    - referenceType: string (required, 1..60 chars)
+//    - unit: string (required, enum: mm|cm|in)
+//    - aiSummary: string (required, 0..600 chars)
+//    - notes: string (required, 0..500 chars)
+//    - thumbnailDataUrl: string (required, 0..160000 chars, empty or data:image/ prefix)
+//    - createdAt: string (required, immutable, ISO-8601 UTC timestamp)
+//    - updatedAt: string (required, ISO-8601 UTC timestamp)
+//
+// 2. Collection calibrations/{calibrationId} (ID: cal_{uid}) -> fields:
+//    - ownerId: string (required, immutable, 1..128 chars, == request.auth.uid)
+//    - deviceLabel: string (required, 1..80 chars)
+//    - platform: string (required, enum: ios|android|desktop)
+//    - hasLidar: bool (required)
+//    - scaleCorrectionFactor: number (required, >= 0.8 && <= 1.2)
+//    - defaultReference: string (required, 1..40 chars)
+//    - preferredUnit: string (required, enum: mm|cm|in)
+//    - updatedAt: string (required, ISO-8601 UTC timestamp)
+//
+// Access Matrix:
+// - scans/{scanId}:
+//   - get, list: authenticated owner only (resource.data.ownerId == request.auth.uid)
+//   - create: authenticated owner only (request.resource.data.ownerId == request.auth.uid && isValidScan)
+//   - update: authenticated owner only (immutable ownerId, createdAt && isValidScan)
+//   - delete: authenticated owner only (resource.data.ownerId == request.auth.uid)
+// - calibrations/{calibrationId}:
+//   - get, list: authenticated owner only (resource.data.ownerId == request.auth.uid)
+//   - create: authenticated owner only (calibrationId == 'cal_' + uid && ownerId == uid && isValidCalibration)
+//   - update: authenticated owner only (calibrationId == 'cal_' + uid && immutable ownerId && isValidCalibration)
+//   - delete: authenticated owner only (calibrationId == 'cal_' + uid && ownerId == uid)
+// - All other paths: deny read, write.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isDocOwner(data) {
+      return isAuthenticated() && data.ownerId == request.auth.uid;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isIsoTimestamp(val) {
+      return val is string
+        && val.size() >= 20
+        && val.size() <= 35
+        && val.matches('^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}([.]\\d{1,6})?Z$');
+    }
+
+    function isValidThumbnail(val) {
+      return val is string
+        && val.size() <= 160000
+        && (val == '' || (val.size() >= 11 && val[0:11] == 'data:image/'));
+    }
+
+    function isValidScan(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'objectName',
+          'category',
+          'widthMm',
+          'heightMm',
+          'depthMm',
+          'areaCm2',
+          'volumeCm3',
+          'accuracyPct',
+          'uncertaintyMm',
+          'sensorMode',
+          'devicePlatform',
+          'referenceType',
+          'unit',
+          'aiSummary',
+          'notes',
+          'thumbnailDataUrl',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'objectName',
+          'category',
+          'widthMm',
+          'heightMm',
+          'depthMm',
+          'areaCm2',
+          'volumeCm3',
+          'accuracyPct',
+          'uncertaintyMm',
+          'sensorMode',
+          'devicePlatform',
+          'referenceType',
+          'unit',
+          'aiSummary',
+          'notes',
+          'thumbnailDataUrl',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.objectName is string && data.objectName.size() >= 1 && data.objectName.size() <= 120
+        && data.category is string && data.category.size() <= 60
+        && data.widthMm is number && data.widthMm > 0 && data.widthMm <= 50000
+        && data.heightMm is number && data.heightMm > 0 && data.heightMm <= 50000
+        && data.depthMm is number && data.depthMm >= 0 && data.depthMm <= 50000
+        && data.areaCm2 is number && data.areaCm2 >= 0 && data.areaCm2 <= 25000000
+        && data.volumeCm3 is number && data.volumeCm3 >= 0 && data.volumeCm3 <= 1250000000
+        && data.accuracyPct is number && data.accuracyPct >= 0 && data.accuracyPct <= 100
+        && data.uncertaintyMm is number && data.uncertaintyMm >= 0 && data.uncertaintyMm <= 5000
+        && data.sensorMode is string
+        && data.sensorMode in ['ios-lidar-fusion', 'android-webxr', 'camera-homography', 'lidar-mesh', 'demo-lab']
+        && data.devicePlatform is string
+        && data.devicePlatform in ['ios', 'android', 'desktop']
+        && data.referenceType is string && data.referenceType.size() >= 1 && data.referenceType.size() <= 60
+        && data.unit is string && data.unit in ['mm', 'cm', 'in']
+        && data.aiSummary is string && data.aiSummary.size() <= 600
+        && data.notes is string && data.notes.size() <= 500
+        && isValidThumbnail(data.thumbnailDataUrl)
+        && isIsoTimestamp(data.createdAt)
+        && isIsoTimestamp(data.updatedAt);
+    }
+
+    function isValidCalibration(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'deviceLabel',
+          'platform',
+          'hasLidar',
+          'scaleCorrectionFactor',
+          'defaultReference',
+          'preferredUnit',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'deviceLabel',
+          'platform',
+          'hasLidar',
+          'scaleCorrectionFactor',
+          'defaultReference',
+          'preferredUnit',
+          'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.deviceLabel is string && data.deviceLabel.size() >= 1 && data.deviceLabel.size() <= 80
+        && data.platform is string && data.platform in ['ios', 'android', 'desktop']
+        && data.hasLidar is bool
+        && data.scaleCorrectionFactor is number
+        && data.scaleCorrectionFactor >= 0.8
+        && data.scaleCorrectionFactor <= 1.2
+        && data.defaultReference is string
+        && data.defaultReference.size() >= 1
+        && data.defaultReference.size() <= 40
+        && data.preferredUnit is string && data.preferredUnit in ['mm', 'cm', 'in']
+        && isIsoTimestamp(data.updatedAt);
+    }
+
+    match /scans/{scanId} {
+      allow get, list: if isDocOwner(resource.data);
+      allow create: if isDocOwner(request.resource.data)
+        && isValidScan(request.resource.data);
+      allow update: if isDocOwner(resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && isValidScan(request.resource.data);
+      allow delete: if isDocOwner(resource.data);
+    }
+
+    match /calibrations/{calibrationId} {
+      allow get, list: if isDocOwner(resource.data);
+      allow create: if isAuthenticated()
+        && calibrationId == 'cal_' + request.auth.uid
+        && isDocOwner(request.resource.data)
+        && isValidCalibration(request.resource.data);
+      allow update: if isAuthenticated()
+        && calibrationId == 'cal_' + request.auth.uid
+        && isDocOwner(resource.data)
+        && areImmutableFieldsUnchanged(['ownerId'])
+        && isValidCalibration(request.resource.data);
+      allow delete: if isAuthenticated()
+        && calibrationId == 'cal_' + request.auth.uid
+        && isDocOwner(resource.data);
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,180 @@
+{
+  "entities": {
+    "ScanRecord": {
+      "title": "Scan Record",
+      "description": "A precision object measurement captured with SCANSSS",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who owns this scan",
+          "maxLength": 128
+        },
+        "objectName": {
+          "type": "string",
+          "description": "Human-readable name of the scanned object",
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "description": "Detected or user-selected object category",
+          "maxLength": 60
+        },
+        "widthMm": {
+          "type": "number",
+          "description": "Measured width in millimeters"
+        },
+        "heightMm": {
+          "type": "number",
+          "description": "Measured height or length in millimeters"
+        },
+        "depthMm": {
+          "type": "number",
+          "description": "Measured depth or thickness in millimeters (0 for 2D-only scan)"
+        },
+        "areaCm2": {
+          "type": "number",
+          "description": "Computed surface or footprint area in square centimeters"
+        },
+        "volumeCm3": {
+          "type": "number",
+          "description": "Computed bounding volume in cubic centimeters"
+        },
+        "accuracyPct": {
+          "type": "number",
+          "description": "Estimated metrology accuracy percentage (0-100)"
+        },
+        "uncertaintyMm": {
+          "type": "number",
+          "description": "Estimated plus-minus uncertainty in millimeters"
+        },
+        "sensorMode": {
+          "type": "string",
+          "description": "Sensor pipeline used for this scan",
+          "maxLength": 40
+        },
+        "devicePlatform": {
+          "type": "string",
+          "description": "Mobile platform (ios, android, or desktop)",
+          "maxLength": 20
+        },
+        "referenceType": {
+          "type": "string",
+          "description": "Reference standard or depth sensor used for scale calibration",
+          "maxLength": 60
+        },
+        "unit": {
+          "type": "string",
+          "description": "Preferred display unit (mm, cm, or in)",
+          "maxLength": 10
+        },
+        "aiSummary": {
+          "type": "string",
+          "description": "AI dimensional and metrology analysis summary",
+          "maxLength": 600
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional user notes",
+          "maxLength": 500
+        },
+        "thumbnailDataUrl": {
+          "type": "string",
+          "description": "Optional compressed JPEG/WebP preview thumbnail",
+          "maxLength": 160000
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last update timestamp"
+        }
+      },
+      "required": [
+        "ownerId",
+        "objectName",
+        "category",
+        "widthMm",
+        "heightMm",
+        "depthMm",
+        "areaCm2",
+        "volumeCm3",
+        "accuracyPct",
+        "uncertaintyMm",
+        "sensorMode",
+        "devicePlatform",
+        "referenceType",
+        "unit",
+        "aiSummary",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CalibrationProfile": {
+      "title": "Calibration Profile",
+      "description": "Per-user mobile lens and sensor calibration settings",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the profile owner",
+          "maxLength": 128
+        },
+        "deviceLabel": {
+          "type": "string",
+          "description": "Detected phone or browser label",
+          "maxLength": 80
+        },
+        "platform": {
+          "type": "string",
+          "description": "Platform identifier (ios, android, desktop)",
+          "maxLength": 20
+        },
+        "hasLidar": {
+          "type": "boolean",
+          "description": "Whether LiDAR sensor capability is present or configured"
+        },
+        "scaleCorrectionFactor": {
+          "type": "number",
+          "description": "Fine-tuning optical multiplier (0.80 to 1.20)"
+        },
+        "defaultReference": {
+          "type": "string",
+          "description": "Default calibration reference key",
+          "maxLength": 40
+        },
+        "preferredUnit": {
+          "type": "string",
+          "description": "Default unit (mm, cm, in)",
+          "maxLength": 10
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last update timestamp"
+        }
+      },
+      "required": [
+        "ownerId",
+        "deviceLabel",
+        "platform",
+        "hasLidar",
+        "scaleCorrectionFactor",
+        "defaultReference",
+        "preferredUnit",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/scans/{scanId}": {
+      "schema": "ScanRecord",
+      "description": "User-owned precision object scan records"
+    },
+    "/calibrations/{calibrationId}": {
+      "schema": "CalibrationProfile",
+      "description": "User-owned mobile camera and LiDAR calibration profiles"
+    }
+  }
+}
