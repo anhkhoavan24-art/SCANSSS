@@ -1,5 +1,6 @@
 import React, { useState, useRef } from "react";
 import {
+  CirclePlay,
   Camera,
   FileBox,
   ImagePlus,
@@ -15,8 +16,8 @@ import {
 
 export const angles = ["Mặt trước", "Bên phải", "Từ trên"];
 export const directions = [
-  "Hướng phần nhô ra sang phải nếu có. Giữ máy ngang tâm vật, chụp thẳng vào mặt trước.",
-  "Đi sang bên phải vật 90°. Giữ máy ngang tâm vật. Giữ nguyên vị trí vật.",
+  "Kê cao vật nếu cần. Giữ máy thẳng, ống kính ngang tâm vật.",
+  "Giữ nguyên vật. Đi sang phải 90°, ống kính vẫn ngang tâm vật.",
   "Đưa máy lên trên, nhìn thẳng xuống. Quay ảnh sao cho mặt trước của vật ở phía dưới ảnh.",
 ];
 export function Steps({ index = -1 }) {
@@ -86,19 +87,6 @@ export function Steps({ index = -1 }) {
                 )}
               </>
             )}
-            {i === 0 && (
-              <>
-                <rect
-                  x="40"
-                  y="70"
-                  width="28"
-                  height="17"
-                  rx="2"
-                  fill="#215bbc"
-                />
-                <path d="M40 77h28" stroke="#97c1ff" strokeWidth="2" />
-              </>
-            )}
           </svg>
           <span>
             {i + 1}. {name}
@@ -109,27 +97,31 @@ export function Steps({ index = -1 }) {
   );
 }
 
-export function Guide({ begin, help, resume }) {
+export function Guide({ begin, help, resume, watch }) {
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Chụp 3 góc của vật</DialogTitle>
+        <DialogTitle>Chụp 2 hoặc 3 góc</DialogTitle>
         <DialogDescription>
-          Chụp xong, màn hình tự hiện góc tiếp theo. Bạn có thể dừng ở 2 ảnh
-          hoặc thêm góc trên để thấy phần nhô ra.
+          Chụp ảnh trước và bên phải. Bấm “Kiểm tra 2 ảnh đã chụp” hoặc chụp
+          thêm từ trên để thấy phần nhô ra.
         </DialogDescription>
       </DialogHeader>
+      <Button onClick={watch} variant="outline" className="watch">
+        <CirclePlay />
+        Xem video hướng dẫn · 1:20
+      </Button>
       <Steps />
       <div className="howto">
         <p>
-          <b>Chọn nền trơn, khác màu vật.</b> Chừa khoảng trống quanh vật và
-          tránh bóng đổ. Giữ máy 1×, lùi xa để bớt méo. Chụp ngang tâm vật,
-          tránh nhìn từ trên xuống ở hai ảnh đầu.
+          <b>Đặt vật trên nền trơn.</b> Với vật thấp, kê lên bục vững. Giữ máy
+          thẳng đứng, ống kính ngang tâm vật ở hai ảnh đầu. Nếu biết chiều cao,
+          nhập số đo theo cm khi kiểm tra ảnh.
         </p>
         <p>
-          <b>Dựng thẻ trống 85,6 mm</b> nằm ngang cạnh vật, cách máy bằng khoảng
-          cách từ máy đến tâm vật. Để kiểm tra chéo, chọn dùng thẻ ở mỗi góc.
-          Không có thẻ, nhập chiều cao thật theo cm.
+          <b>Chưa biết chiều cao?</b> Dựng thẻ trống 85,6 mm cạnh vật. Để cạnh
+          dài nằm ngang, mặt thẻ hướng về máy, cùng độ sâu với tâm vật. Nếu dùng
+          thẻ ở mỗi góc, di chuyển cả thẻ khi đổi góc.
         </p>
         <p>
           <b>Kiểm tra từng góc.</b> Nếu viền dính nền hoặc cuống, chọn “Chạm để

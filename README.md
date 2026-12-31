@@ -2,10 +2,18 @@
 
 Bản web độc lập dành cho điện thoại. React, Three.js, Vite, shadcn/ui. Giao diện và xử lý ảnh chạy trên thiết bị, không gọi dịch vụ phân tích từ xa. Có mã ứng dụng iOS thử nghiệm trong thư mục ios.
 
+## Xem video hướng dẫn
+
+Chọn **Xem video hướng dẫn** ở trang chủ hoặc trong **Hướng dẫn** khi đang quét. [Video MP4 80 giây](public/huong-dan.mp4) dùng hình minh họa và chữ tiếng Việt. Trên web, dùng mũi tên hoặc danh sách để chọn một trong 10 đoạn. **Đọc bước này** tạm dừng video và đọc hướng dẫn bằng giọng tiếng Việt qua Speech Synthesis nếu thiết bị hỗ trợ. MP4 riêng không có âm thanh.
+
+- Đoạn 0:08 hướng dẫn hạ ống kính ngang tâm vật. Khi máy hỗ trợ, chọn **Cân góc máy** và cấp quyền cảm biến chuyển động nếu được hỏi. Nút chỉ báo độ nghiêng của điện thoại so với hướng chụp, không kiểm tra chiều cao ống kính hoặc vị trí của vật. Mức lệch từ 5° trở xuống hiện màu xanh. Bấm lần nữa để tắt.
+- Đoạn 0:32 minh họa dùng chiều cao thật theo cm. Khi chọn **Biết chiều cao** có thể bỏ qua thẻ. Đoạn 0:56 minh họa cách đối chiếu theo mm. Ví dụ, 7 cm là 70 mm.
+- Đoạn 1:04 minh họa cách đặt thẻ nếu chưa biết chiều cao. Nếu chọn **Thẻ ở ảnh đầu**, hãy cất thẻ trước khi chụp bên phải.
+
 ## Quét bằng camera
 
 1. Chọn **Quét bằng camera** rồi **Mở camera**. Có thể thử với cốc mẫu trước. Nếu trình duyệt không cấp quyền, dùng **Chụp bằng máy** hoặc **Chọn từ thư viện**.
-2. Dùng nền trơn tương phản, chừa khoảng trống quanh vật và tránh bóng đổ. Giữ máy 1× ngang tâm vật. Có thể dùng thẻ ở ảnh đầu hoặc bật **Dùng thẻ ở mỗi góc để kiểm tra chéo** trước khi chụp. Dựng thẻ trống ID-1 (85,6 × 54 mm) nằm ngang cạnh vật, mặt thẻ song song với màn hình, cùng khoảng cách đến máy với tâm vật. Không dùng thẻ có thông tin riêng tư. Có thể thay thẻ bằng thước hoặc dùng chiều cao thật.
+2. Dùng nền trơn tương phản, chừa khoảng trống quanh vật và tránh bóng đổ. Giữ máy 1× ngang tâm vật. Có thể dùng thẻ ở ảnh đầu hoặc chọn **Thẻ ở mỗi ảnh** để kiểm tra chéo trước khi chụp. Dựng thẻ trống ID-1 (85,6 × 54 mm) nằm ngang cạnh vật, mặt thẻ song song với màn hình, cùng khoảng cách đến máy với tâm vật. Không dùng thẻ có thông tin riêng tư. Có thể thay thẻ bằng thước hoặc dùng chiều cao thật.
 3. Chụp chính diện. Máy giữ ảnh và tự chuyển sang bên phải dù chưa tách được nền hoặc chưa tìm được thẻ. Đi sang phải 90° và chụp, giữ nguyên tư thế vật. Chọn **Kiểm tra 2 ảnh đã chụp** hoặc thêm ảnh nhìn thẳng từ trên, mặt trước của vật ở phía dưới ảnh.
 4. Nếu chọn thẻ ở từng góc, khi chụp từ trên hãy kê thẻ nằm ngang ở nửa chiều cao của vật, cạnh dài song song với đáy ảnh. Ở bước kiểm tra, chạm từng ảnh thu nhỏ để chỉnh hoặc chụp lại riêng góc đó. Vùng tô phải vừa khít vật. Khi nền có nhiều chi tiết, SCANSSS tìm vùng màu liền nhau và hiển thị màu xanh ngọc. Nếu dính nền hoặc cuống, chọn **Chạm để tách vật** rồi chạm vào giữa thân vật. Với vật nhiều màu, **Dùng nền** để tách theo phông trơn. Kéo chấm hoặc chạm **Khoanh lại vật** rồi chọn hai góc đối diện sát vật, kể cả phần nhô ra. Điều chỉnh ngưỡng ở **Chỉnh phần nền thừa**. Trong ảnh đầu, nếu đường xanh sai, chọn **Đặt lại thước** rồi chạm hai đầu cạnh chuẩn, hoặc chọn **Không có thẻ · Nhập chiều cao** và nhập số đo theo cm.
 5. Nếu dùng một mốc, tỉ lệ ảnh trước lấy từ thẻ, thước hoặc chiều cao thật. Ảnh bên dùng chung chiều cao thật để suy ra chiều rộng. Khi dùng thẻ ở từng góc, mỗi ảnh có tỉ lệ riêng. Các chiều xuất hiện hai lần chỉ được lấy trung bình nếu khớp trong ngưỡng 3%. Ảnh trên luôn được kiểm tra tỉ lệ dài/rộng với hai ảnh đầu bằng độ lệch tương đối so với trung bình. Nếu lệch trên 3%, không dựng lưới ba góc. Kiểm tra vị trí thẻ và tư thế vật, chụp lại góc sai hoặc bỏ ảnh trên nếu hai ảnh đầu hợp lệ. Sự nhất quán giữa các ảnh không cho biết sai số tuyệt đối.

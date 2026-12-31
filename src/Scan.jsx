@@ -7,7 +7,8 @@ import { recordShot, estimate, reviewPhoto } from "./session";
 
 import { selectObject } from "./select";
 import { Refine, Background, detect } from "./Refine";
-function decode(source, index, multi = false) {
+import { Level } from "./Level.jsx";
+function decode(source, index, multi = false, noCard = false) {
   const w = source.videoWidth || source.naturalWidth || source.width,
     h = source.videoHeight || source.naturalHeight || source.height;
   if (!w || !h) throw Error();
@@ -23,7 +24,7 @@ function decode(source, index, multi = false) {
   return {
     pixels,
     url,
-    ...detect(pixels, index === 0 || multi),
+    ...detect(pixels, (index === 0 && !noCard) || multi),
     threshold: 44,
     edited: {},
   };
@@ -32,10 +33,10 @@ function decode(source, index, multi = false) {
 function practice(index) {
   const c = document.createElement("canvas"),
     ctx = c.getContext("2d");
-  c.width = 900;
-  c.height = 1000;
+  c.width = index === 0 ? 1200 : 900;
+  c.height = 720;
   ctx.fillStyle = "#eeeae4";
-  ctx.fillRect(0, 0, 900, 1000);
+  ctx.fillRect(0, 0, c.width, c.height);
 
   const left = index === 1 ? 240 : 150;
   if (index === 0) {
@@ -80,11 +81,11 @@ function practice(index) {
   if (!index) {
     ctx.fillStyle = "#406aa9";
     ctx.beginPath();
-    ctx.roundRect(279, 668, 342, 216, 14);
+    ctx.roundRect(790, 350, 342, 216, 14);
     ctx.fill();
     ctx.fillStyle = "white";
     ctx.font = "bold 36px sans-serif";
-    ctx.fillText("85,6 mm", 371, 745);
+    ctx.fillText("85,6 mm", 884, 433);
   }
   return decode(c, index);
 }
@@ -121,22 +122,19 @@ export default function Scan({
   const multi = kind === "multi";
   const needsMarker = (index === 0 || multi) && kind !== "height";
   function switchKind(newKind) {
-    if (multi !== (newKind === "multi")) {
+    if (
+      multi !== (newKind === "multi") ||
+      (kind === "height") !== (newKind === "height")
+    ) {
       setShots(
         shots.map((shot, i) => {
-          if (!i) return shot;
-          const found = detect(shot.pixels, newKind === "multi");
+          const before = i === 0 ? kind !== "height" : multi;
+          const after = i === 0 ? newKind !== "height" : newKind === "multi";
+          if (before === after || shot.edited.box || shot.seed) return shot;
+          const found = detect(shot.pixels, after, shot.threshold);
           return {
             ...shot,
             ...found,
-            ...(shot.edited.box || shot.seed
-              ? {
-                  mask: shot.mask,
-                  box: shot.box,
-                  seed: shot.seed,
-                  objectFound: shot.objectFound,
-                }
-              : {}),
             ...(shot.edited.line ? { line: shot.line } : {}),
           };
         }),
@@ -258,11 +256,11 @@ export default function Scan({
         url = URL.createObjectURL(source);
         img.src = url;
         await img.decode();
-        data = decode(img, index, multi);
+        data = decode(img, index, multi, kind === "height");
       } else if (source === "demo") data = practice(index);
       else {
         if (!source?.videoWidth || source.readyState < 2) throw Error();
-        data = decode(source, index, multi);
+        data = decode(source, index, multi, kind === "height");
       }
       const next = recordShot(shots, index, data);
       setShots(next.shots);
@@ -443,10 +441,12 @@ export default function Scan({
                   width: "min(100%, calc(var(--live) * " + aspect + "))",
                 }}
               >
-                <div className={"guides" + (index && !multi ? " single" : "")}>
+                <div className={"guides" + (!needsMarker ? " single" : "")}>
                   <div>{title}</div>
-                  {(!index || multi) && (
-                    <div>{multi ? "Thẻ 85,6 mm" : "Thẻ nếu có"}</div>
+                  {needsMarker && (
+                    <div>
+                      {multi || kind === "85.6" ? "Thẻ 85,6 mm" : "Mốc đo"}
+                    </div>
                   )}
                 </div>
               </div>
@@ -455,6 +455,7 @@ export default function Scan({
                 {cameraError ? "Camera chưa sẵn sàng" : "Đang mở camera…"}
               </span>
             )}
+            {live && <Level overhead={index === 2} />}
           </>
         ) : mode === "practice" ? (
           <DemoShot index={index} />
@@ -488,24 +489,25 @@ export default function Scan({
             )}
             <p className="hint">
               <b>{directions[index]}</b>{" "}
-              {multi
+              {needsMarker
                 ? index === 2
                   ? "Kê thẻ nằm ngang ở nửa chiều cao vật, cùng mặt phẳng với tâm vật."
-                  : "Dựng thẻ ngang cạnh vật, cùng khoảng cách tới máy với tâm vật."
+                  : "Dựng thẻ ngang cạnh vật, mặt thẻ hướng về máy, cùng độ sâu với tâm vật."
                 : index === 0
-                  ? "Có thể đặt thẻ ở ảnh này hoặc nhập chiều cao sau."
-                  : "Góc này không cần thẻ."}
+                  ? "Không cần thẻ. Nhập chiều cao thật theo cm khi kiểm tra ảnh."
+                  : "Cất thẻ nếu có, tránh che vật."}
             </p>
             {mode !== "practice" && index === 0 && !shots.length && (
-              <label className="multi">
-                <input
-                  type="checkbox"
-                  checked={multi}
-                  onChange={(e) =>
-                    switchKind(e.target.checked ? "multi" : "85.6")
-                  }
-                />
-                Dùng thẻ ở mỗi góc để kiểm tra chéo
+              <label className="ref">
+                Cách đo
+                <select
+                  value={kind}
+                  onChange={(e) => switchKind(e.target.value)}
+                >
+                  <option value="85.6">Thẻ ở ảnh đầu</option>
+                  <option value="height">Biết chiều cao</option>
+                  <option value="multi">Thẻ ở mỗi ảnh</option>
+                </select>
               </label>
             )}
             {cameraError && camera && <p role="alert">{cameraError}</p>}
@@ -632,7 +634,7 @@ export default function Scan({
               change={change}
               aim={aim}
               reset={resetMessages}
-              detectCard={!index || multi}
+              detectCard={needsMarker}
             />
             <p
               role="status"
@@ -733,7 +735,7 @@ export default function Scan({
             <details key={index}>
               <summary>Chỉnh phần nền thừa</summary>
               <Background
-                detectCard={index === 0 || multi}
+                detectCard={needsMarker}
                 photo={photo}
                 change={change}
               />

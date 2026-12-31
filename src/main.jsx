@@ -8,7 +8,7 @@ import {
   ImagePlus,
   LockKeyhole,
   FileBox,
-  ScanLine,
+  CirclePlay,
   Trash2,
   Download,
   Bookmark,
@@ -30,6 +30,7 @@ import "./style.css";
 import Viewer from "./Viewer";
 import ScanPhoto from "./Scan";
 import { demo, hull } from "./geometry";
+import { Tutorial } from "./Tutorial.jsx";
 import { Guide, LiDAR } from "./Guide";
 import { alignModel } from "./align.js";
 import { cm } from "./measure";
@@ -138,6 +139,11 @@ function Verify({ model, onResult }) {
   );
 }
 function App() {
+  const [previousDialog, returnTo] = useState("");
+  function watch() {
+    returnTo(modal);
+    show("video");
+  }
   const [draft, retain] = useState(null);
   const [dropped, drop] = useState(null);
   const [modal, show] = useState(""),
@@ -286,17 +292,12 @@ function App() {
                 LiDAR trên iPhone · Nhập tệp
               </Button>
               <div className="learn">
-                <ScanLine />
-                <div>
-                  <strong>
-                    {native
-                      ? "LiDAR sẵn sàng để đo hộp"
-                      : "Chụp trước, căn khung sau"}
-                  </strong>
-                  <button onClick={() => start("practice")}>
-                    Thử 3 bước với cốc mẫu
-                  </button>
-                </div>
+                <button onClick={watch}>
+                  <CirclePlay /> Xem video hướng dẫn <span>1:20</span>
+                </button>
+                <button onClick={() => start("practice")}>
+                  Thử 3 bước với cốc mẫu
+                </button>
               </div>
               <small className="secure">
                 <LockKeyhole />
@@ -518,10 +519,19 @@ function App() {
           if (!open) show("");
         }}
       >
-        <DialogContent>
-          {modal === "help" || modal === "intro" ? (
+        <DialogContent
+          key={modal}
+          className={modal === "video" ? "tutorial" : undefined}
+        >
+          {modal === "video" ? (
+            <Tutorial
+              resume={!!mode}
+              onReturn={() => show(mode ? "" : previousDialog)}
+            />
+          ) : modal === "help" || modal === "intro" ? (
             <Guide
               begin={start}
+              watch={watch}
               help={modal === "help"}
               resume={mode ? () => show("") : null}
             />

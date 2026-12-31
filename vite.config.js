@@ -4,7 +4,9 @@ import tailwind from "@tailwindcss/vite";
 import { fileURLToPath } from "node:url";
 export default defineConfig({
   base: "./",
+  server: { watch: { ignored: ["**/ios/Web/**"] } },
   optimizeDeps: {
+    entries: ["index.html"],
     include: [
       "three/addons/loaders/GLTFLoader.js",
       "three/addons/loaders/PLYLoader.js",
