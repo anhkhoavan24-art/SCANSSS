@@ -2,10 +2,12 @@ import React, { useRef, useState, useEffect } from "react";
 import { Camera, ImagePlus, Ruler, Check, ChevronLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { angles, directions } from "./Guide";
-import { analyse, clamp, N, sampleMask } from "./measure";
+import { clamp, N, sampleMask } from "./measure";
 import { recordShot, estimate, reviewPhoto } from "./session";
 
-function decode(source, index) {
+import { selectObject } from "./select";
+import { Refine, Background, detect } from "./Refine";
+function decode(source, index, multi = false) {
   const w = source.videoWidth || source.naturalWidth || source.width,
     h = source.videoHeight || source.naturalHeight || source.height;
   if (!w || !h) throw Error();
@@ -21,7 +23,7 @@ function decode(source, index) {
   return {
     pixels,
     url,
-    ...analyse(pixels, 44, index === 0),
+    ...detect(pixels, index === 0 || multi),
     threshold: 44,
     edited: {},
   };
@@ -87,14 +89,21 @@ function practice(index) {
   return decode(c, index);
 }
 
-export default function Scan({ file, mode, setMode, accept, back }) {
+export default function Scan({
+  file,
+  mode,
+  setMode,
+  accept: finish,
+  back,
+  draft,
+}) {
   const video = useRef(),
     picker = useRef(),
     native = useRef(),
     heightField = useRef();
-  const [shots, setShots] = useState([]);
+  const [shots, setShots] = useState(draft?.shots || []);
   const [index, choose] = useState(0),
-    [review, showReview] = useState(false);
+    [review, showReview] = useState(!!draft);
   const [live, ready] = useState(false),
     [restart, retry] = useState(0),
     [cameraError, fail] = useState("");
@@ -102,14 +111,45 @@ export default function Scan({ file, mode, setMode, accept, back }) {
     [busy, load] = useState(false);
   const [err, error] = useState(""),
     [fallback, offer] = useState(null);
-  const [kind, setKind] = useState("85.6"),
-    [knownLength, setLength] = useState(""),
-    [knownHeight, setHeight] = useState("");
+  const [kind, setKind] = useState(draft?.kind || "85.6"),
+    [knownLength, setLength] = useState(draft?.knownLength || ""),
+    [knownHeight, setHeight] = useState(draft?.knownHeight || "");
+  function accept(model) {
+    finish(model, { mode, shots, kind, knownLength, knownHeight });
+  }
   const locking = useRef(false);
+  const multi = kind === "multi";
+  const needsMarker = (index === 0 || multi) && kind !== "height";
+  function switchKind(newKind) {
+    if (multi !== (newKind === "multi")) {
+      setShots(
+        shots.map((shot, i) => {
+          if (!i) return shot;
+          const found = detect(shot.pixels, newKind === "multi");
+          return {
+            ...shot,
+            ...found,
+            ...(shot.edited.box || shot.seed
+              ? {
+                  mask: shot.mask,
+                  box: shot.box,
+                  seed: shot.seed,
+                  objectFound: shot.objectFound,
+                }
+              : {}),
+            ...(shot.edited.line ? { line: shot.line } : {}),
+          };
+        }),
+      );
+    }
+    setKind(newKind);
+    resetMessages();
+  }
   const scale = {
     kind,
-    mm:
-      kind === "height"
+    mm: multi
+      ? 85.6
+      : kind === "height"
         ? Number(knownHeight.replace(",", ".")) * 10
         : kind === "custom"
           ? Number(knownLength.replace(",", "."))
@@ -218,11 +258,11 @@ export default function Scan({ file, mode, setMode, accept, back }) {
         url = URL.createObjectURL(source);
         img.src = url;
         await img.decode();
-        data = decode(img, index);
+        data = decode(img, index, multi);
       } else if (source === "demo") data = practice(index);
       else {
         if (!source?.videoWidth || source.readyState < 2) throw Error();
-        data = decode(source, index);
+        data = decode(source, index, multi);
       }
       const next = recordShot(shots, index, data);
       setShots(next.shots);
@@ -251,7 +291,10 @@ export default function Scan({ file, mode, setMode, accept, back }) {
       if (result.action || result.warning) {
         choose(result.index);
         showReview(true);
-        if (result.warning) {
+        if (result.action === "conflict") {
+          offer({ ...result, count });
+          error("");
+        } else if (result.warning) {
           offer({ ...result, count });
           error("");
         } else {
@@ -371,7 +414,11 @@ export default function Scan({ file, mode, setMode, accept, back }) {
             key={index}
             photo={photo}
             setPhoto={change}
-            showLine={index === 0 && kind !== "height"}
+            showLine={
+              needsMarker &&
+              (photo.edited.line || photo.refFound) &&
+              target?.type !== "select"
+            }
             target={target}
             aim={aim}
             error={error}
@@ -396,9 +443,11 @@ export default function Scan({ file, mode, setMode, accept, back }) {
                   width: "min(100%, calc(var(--live) * " + aspect + "))",
                 }}
               >
-                <div className={"guides" + (index ? " single" : "")}>
+                <div className={"guides" + (index && !multi ? " single" : "")}>
                   <div>{title}</div>
-                  {!index && <div>Thẻ nếu có</div>}
+                  {(!index || multi) && (
+                    <div>{multi ? "Thẻ 85,6 mm" : "Thẻ nếu có"}</div>
+                  )}
                 </div>
               </div>
             ) : (
@@ -439,10 +488,26 @@ export default function Scan({ file, mode, setMode, accept, back }) {
             )}
             <p className="hint">
               <b>{directions[index]}</b>{" "}
-              {index === 0
-                ? "Đặt thẻ ngang cạnh vật nếu có. Bạn cũng có thể nhập chiều cao sau."
-                : "Góc này không cần thẻ."}
+              {multi
+                ? index === 2
+                  ? "Kê thẻ nằm ngang ở nửa chiều cao vật, cùng mặt phẳng với tâm vật."
+                  : "Dựng thẻ ngang cạnh vật, cùng khoảng cách tới máy với tâm vật."
+                : index === 0
+                  ? "Có thể đặt thẻ ở ảnh này hoặc nhập chiều cao sau."
+                  : "Góc này không cần thẻ."}
             </p>
+            {mode !== "practice" && index === 0 && !shots.length && (
+              <label className="multi">
+                <input
+                  type="checkbox"
+                  checked={multi}
+                  onChange={(e) =>
+                    switchKind(e.target.checked ? "multi" : "85.6")
+                  }
+                />
+                Dùng thẻ ở mỗi góc để kiểm tra chéo
+              </label>
+            )}
             {cameraError && camera && <p role="alert">{cameraError}</p>}
             {(!camera || live) && (
               <Button disabled={busy} onClick={shutter}>
@@ -492,13 +557,15 @@ export default function Scan({ file, mode, setMode, accept, back }) {
         ) : target ? (
           <>
             <p role="status" className="tap-note">
-              {target.type === "box"
-                ? target.first
-                  ? "Chạm góc dưới bên phải của khung ôm sát vật."
-                  : "Chạm góc trên bên trái của khung ôm sát vật."
-                : target.first
-                  ? "Chạm đầu kia của cạnh chuẩn."
-                  : "Chạm một đầu cạnh dài của thẻ hoặc thước."}
+              {target.type === "select"
+                ? "Chạm giữa thân vật, tránh vùng bị lóa, cuống và nền."
+                : target.type === "box"
+                  ? target.first
+                    ? "Chạm góc dưới bên phải của khung ôm sát vật."
+                    : "Chạm góc trên bên trái của khung ôm sát vật."
+                  : target.first
+                    ? "Chạm đầu kia của cạnh chuẩn."
+                    : "Chạm một đầu cạnh dài của thẻ hoặc thước."}
             </p>
             <Button
               variant="outline"
@@ -519,11 +586,11 @@ export default function Scan({ file, mode, setMode, accept, back }) {
                   <select
                     value={kind}
                     onChange={(e) => {
-                      setKind(e.target.value);
-                      resetMessages();
+                      switchKind(e.target.value);
                     }}
                   >
-                    <option value="85.6">Thẻ 85,6 mm</option>
+                    <option value="85.6">Thẻ ở ảnh đầu</option>
+                    <option value="multi">Thẻ ở mỗi ảnh</option>
                     <option value="height">Biết chiều cao</option>
                     <option value="210">A4 · 210 mm</option>
                     <option value="297">A4 · 297 mm</option>
@@ -560,12 +627,19 @@ export default function Scan({ file, mode, setMode, accept, back }) {
                 ) : null}
               </>
             )}
+            <Refine
+              photo={photo}
+              change={change}
+              aim={aim}
+              reset={resetMessages}
+              detectCard={!index || multi}
+            />
             <p
               role="status"
               className={correction.action ? "issue warning" : "hint"}
             >
               {correction.message ||
-                (index === 0 && kind !== "height"
+                (needsMarker
                   ? "Căn khung cam sát vật. Đường xanh nối hai đầu cạnh chuẩn."
                   : "Căn khung cam sát vật, kể cả phần nhô ra.")}
             </p>
@@ -576,16 +650,20 @@ export default function Scan({ file, mode, setMode, accept, back }) {
             )}
             {fallback ? (
               <>
-                <p className="warning">{fallback.warning}</p>
-                {fallback.count === 3 && (
+                <p role="alert" className="warning">
+                  {fallback.warning || fallback.message}
+                </p>
+                {fallback.count === 3 && fallback.index === 2 && (
                   <Button onClick={() => check(2)}>Dùng 2 ảnh đầu</Button>
                 )}
-                <Button
-                  variant="outline"
-                  onClick={() => accept(fallback.model)}
-                >
-                  Chỉ xem kích thước và khung bao
-                </Button>
+                {fallback.model && (
+                  <Button
+                    variant="outline"
+                    onClick={() => accept(fallback.model)}
+                  >
+                    Chỉ xem kích thước và khung bao
+                  </Button>
+                )}
               </>
             ) : (
               <Button onClick={next}>
@@ -616,8 +694,7 @@ export default function Scan({ file, mode, setMode, accept, back }) {
               <Button
                 variant="outline"
                 onClick={() => {
-                  setKind("height");
-                  resetMessages();
+                  switchKind("height");
                 }}
               >
                 <Ruler />
@@ -637,7 +714,7 @@ export default function Scan({ file, mode, setMode, accept, back }) {
                   Khoanh lại vật
                 </Button>
               )}
-              {!index && kind !== "height" && correction.action !== "line" && (
+              {needsMarker && correction.action !== "line" && (
                 <Button
                   variant="outline"
                   onClick={() => {
@@ -656,7 +733,7 @@ export default function Scan({ file, mode, setMode, accept, back }) {
             <details key={index}>
               <summary>Chỉnh phần nền thừa</summary>
               <Background
-                detectCard={index === 0}
+                detectCard={index === 0 || multi}
                 photo={photo}
                 change={change}
               />
@@ -687,35 +764,6 @@ function DemoShot({ index }) {
   const image = React.useMemo(() => practice(index).url, [index]);
   return (
     <img className="example" alt={"Cốc mẫu · " + angles[index]} src={image} />
-  );
-}
-function Background({ photo, change, detectCard }) {
-  const [level, adjust] = useState(photo.threshold);
-  useEffect(() => {
-    if (level === photo.threshold) return;
-    const id = setTimeout(() => {
-      const a = analyse(photo.pixels, level, detectCard);
-      change({
-        ...photo,
-        ...a,
-        threshold: level,
-        ...(photo.edited.box ? { box: photo.box } : {}),
-        ...(photo.edited.line ? { line: photo.line } : {}),
-      });
-    }, 180);
-    return () => clearTimeout(id);
-  }, [level, photo, detectCard]);
-  return (
-    <label className="limit">
-      Tách nền
-      <input
-        type="range"
-        min="12"
-        max="125"
-        value={level}
-        onChange={(e) => adjust(+e.target.value)}
-      />
-    </label>
   );
 }
 function Editor({ title, photo, setPhoto, showLine, target, aim, error }) {
@@ -761,6 +809,24 @@ function Editor({ title, photo, setPhoto, showLine, target, aim, error }) {
     const f = frame.current.getBoundingClientRect();
     const x = clamp(((e.clientX - f.left) * w) / f.width, 0, w),
       y = clamp(((e.clientY - f.top) * h) / f.height, 0, h);
+    if (target.type === "select") {
+      const selected = selectObject(photo.pixels, x, y);
+      if (!selected) {
+        error(
+          "Không tách được vùng này. Chạm sâu vào thân vật, hoặc hủy và khoanh vật thủ công.",
+        );
+        return;
+      }
+      setPhoto({
+        ...photo,
+        ...selected,
+        threshold: 44,
+        edited: { line: photo.edited.line },
+      });
+      aim(null);
+      error("");
+      return;
+    }
     if (!target.first) {
       aim({ ...target, first: [x, y] });
       return;
@@ -841,8 +907,8 @@ function Editor({ title, photo, setPhoto, showLine, target, aim, error }) {
             (b - t) / N +
             ")"
           }
-          fill="#ff561b"
-          opacity=".35"
+          fill={photo.seed ? "#00dccc" : "#ff561b"}
+          opacity={target?.type === "select" ? 0 : photo.seed ? 0.5 : 0.35}
         />
         <rect x={l} y={t} width={r - l} height={b - t} />
         {showLine && <line {...{ x1, y1, x2, y2 }} />}

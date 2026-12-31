@@ -33,6 +33,7 @@ import { demo, hull } from "./geometry";
 import { Guide, LiDAR } from "./Guide";
 import { alignModel } from "./align.js";
 import { cm } from "./measure";
+import { withMeasurements } from "./session.js";
 
 const key = "scansss.history.v1";
 function historyItems() {
@@ -43,54 +44,101 @@ function historyItems() {
   }
 }
 const native = window.webkit?.messageHandlers?.lidar;
-function Verify({ dims }) {
-  const [values, set] = useState(["", "", ""]);
-  const delta = values.map((s, i) => {
-    const actual = Number(s.replace(",", "."));
-    return Number.isFinite(actual) && actual > 0
-      ? (Math.abs(dims[i] - actual) / actual) * 100
-      : null;
-  });
+function Verify({ model, onResult }) {
+  const dims = model.originalDims || model.dims;
+  const [values, set] = useState(() =>
+    [0, 1, 2].map((i) => model.measured?.[i]?.toString() || ""),
+  );
+  const numbers = values.map((v) =>
+    v.trim() ? Number(v.replace(",", ".")) : null,
+  );
+  const valid = (n) => Number.isFinite(n) && n >= 1 && n <= 100000;
+  const invalid = numbers.some((n) => n != null && !valid(n));
+  const delta = numbers.map((v, i) =>
+    valid(v) ? ((dims[i] - v) * 100) / v : null,
+  );
+  const format = (n) =>
+    Math.abs(n).toLocaleString("vi-VN", { maximumFractionDigits: 1 });
   return (
     <>
       <DialogHeader>
         <DialogTitle>Đối chiếu với thước</DialogTitle>
         <DialogDescription>
-          Nhập kích thước thực bạn đo bằng thước, tính theo mm. Sai số được tính
-          riêng cho từng cạnh.
+          Nhập số đo thật theo mm. Dài là bề ngang ảnh trước, rộng là bề ngang
+          ảnh bên. Để trống chiều chưa đo.
         </DialogDescription>
       </DialogHeader>
+      <div className="compare-head">
+        <span>Ban đầu</span>
+        <span>Thước (mm)</span>
+        <span>Sai lệch</span>
+      </div>
       {values.map((v, i) => (
-        <label key={i} className="verify">
-          {["Dài", "Rộng", "Cao"][i]}
+        <label key={i} className="verify compare-axis">
+          <span>
+            {["Dài", "Rộng", "Cao"][i]}
+            <small>{format(dims[i])} mm</small>
+          </span>
           <input
             inputMode="decimal"
+            aria-label={["Dài", "Rộng", "Cao"][i] + " (mm)"}
             value={v}
             placeholder="mm"
             onChange={(e) =>
-              set(values.map((x, j) => (j === i ? e.target.value : x)))
+              set(values.map((x, j) => (i === j ? e.target.value : x)))
             }
           />
-          <strong>
+          <strong className={Math.abs(delta[i]) > 2 ? "excess" : ""}>
             {delta[i] != null
-              ? "Lệch " +
-                delta[i].toLocaleString("vi-VN", { maximumFractionDigits: 2 }) +
-                "%"
+              ? delta[i] === 0
+                ? "Khớp"
+                : (delta[i] > 0 ? "Dư " : "Thiếu ") + format(delta[i]) + "%"
               : "—"}
           </strong>
         </label>
       ))}
-      {delta.every((v) => v != null) && (
-        <p role="status">
-          {Math.max(...delta) <= 2
-            ? "Cả ba cạnh đều lệch tối đa 2% trong lần đo này."
-            : "Ít nhất một cạnh lệch hơn 2%. Hãy kiểm tra lại góc chụp và mốc chuẩn."}
+      {invalid ? (
+        <p role="alert">Nhập số đo từ 1 đến 100.000 mm.</p>
+      ) : delta.some((n) => Math.abs(n) > 2) ? (
+        <p className="warning">
+          Có chiều lệch hơn 2%. Hãy kiểm tra lại đường viền, góc chụp và vị trí
+          mốc.
         </p>
+      ) : (
+        delta.every((n) => n != null) && (
+          <p>Cả ba chiều đều lệch tối đa 2% trong lần đo này.</p>
+        )
+      )}
+      {!model.imported && !model.lidar && (
+        <>
+          <p>
+            Áp dụng sẽ co giãn mô hình theo từng chiều đã nhập. Chiều để trống
+            giữ số ước tính gốc.
+          </p>
+          <Button
+            disabled={invalid || !numbers.some(valid)}
+            onClick={() => onResult(withMeasurements(model, numbers))}
+          >
+            Áp dụng số đo thật
+          </Button>
+          {model.originalDims && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                const { originalDims, measured, ...rest } = model;
+                onResult({ ...rest, id: Date.now(), dims: originalDims });
+              }}
+            >
+              Khôi phục số đo gốc
+            </Button>
+          )}
+        </>
       )}
     </>
   );
 }
 function App() {
+  const [draft, retain] = useState(null);
   const [dropped, drop] = useState(null);
   const [modal, show] = useState(""),
     [mode, setMode] = useState("");
@@ -98,6 +146,7 @@ function App() {
     [history, setHistory] = useState(historyItems),
     [error, warn] = useState("");
   function start(which = "") {
+    retain(null);
     warn("");
     show("");
     drop(null);
@@ -107,7 +156,8 @@ function App() {
     window.scrollTo(0, 0);
   }
 
-  function accept(model) {
+  function accept(model, session) {
+    retain(session);
     setResult({ ...model, practice: mode === "practice" });
     setMode("");
     drop(null);
@@ -187,6 +237,7 @@ function App() {
       </header>
       {mode ? (
         <ScanPhoto
+          draft={draft}
           mode={mode}
           file={dropped}
           setMode={setMode}
@@ -201,8 +252,8 @@ function App() {
               <h1>Quét vật thể 3D</h1>
 
               <p>
-                Chụp 2 hoặc 3 góc liên tiếp. Để lấy kích thước, dùng thẻ ở ảnh
-                đầu hoặc nhập chiều cao thật của vật.
+                Chụp 2 hoặc 3 góc. Dùng thẻ ở từng góc để kiểm tra chéo, hoặc
+                nhập chiều cao thật nếu không có thẻ.
               </p>
               {native && (
                 <Button onClick={() => native.postMessage("start")}>
@@ -254,15 +305,82 @@ function App() {
             </article>
           ) : (
             <article key="results" className="results">
-              <h1>{result.practice ? "Kết quả mẫu" : "Kích thước ước tính"}</h1>
+              <h1>
+                {result.practice
+                  ? "Kết quả mẫu"
+                  : result.measured
+                    ? "Kích thước đã chỉnh"
+                    : "Kích thước ước tính"}
+              </h1>
               <div className="stats">
                 {["Dài", "Rộng", "Cao"].map((name, i) => (
                   <div key={name}>
                     {name}
                     <strong>{cm(result.dims[i])}</strong>
+                    {result.measured && (
+                      <small>
+                        {result.measured[i] != null
+                          ? "Thước"
+                          : result.calibration === "height" && i === 2
+                            ? "Bạn nhập"
+                            : "Ước tính"}
+                      </small>
+                    )}
                   </div>
                 ))}
               </div>
+              {result.silhouettes &&
+                result.profiles?.[0] &&
+                result.profiles[1] && (
+                  <>
+                    <div
+                      className="shape-options"
+                      role="group"
+                      aria-label="Cách dựng hình"
+                    >
+                      {[false, true].map((round) => (
+                        <button
+                          key={String(round)}
+                          aria-pressed={!!result.rounded === round}
+                          onClick={() => {
+                            if (round !== !!result.rounded)
+                              setResult({
+                                ...result,
+                                rounded: round,
+                                id: Date.now(),
+                              });
+                          }}
+                        >
+                          {round ? "Vật tròn" : "Theo đường viền"}
+                        </button>
+                      ))}
+                    </div>
+                    {result.rounded && (
+                      <p>
+                        Lát cắt elip theo ảnh trước và bên phù hợp với quả tròn.
+                        Hình này bỏ qua các lỗ và hõm. Kích thước giữ nguyên.
+                      </p>
+                    )}
+                  </>
+                )}
+              {draft && (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setResult(null);
+                    setMode(draft.mode);
+                    window.scrollTo(0, 0);
+                  }}
+                >
+                  Chỉnh lại ảnh và mốc đo
+                </Button>
+              )}
+              {result.measured && (
+                <p>
+                  Số đo ban đầu là {result.originalDims.map(cm).join(" × ")}.
+                  Các chiều ghi “Thước” dùng số bạn nhập.
+                </p>
+              )}
               {result.imported ? (
                 <>
                   <p>
@@ -293,14 +411,33 @@ function App() {
                 </>
               ) : result.calibration ? (
                 <>
-                  <p>
-                    {result.calibration === "height"
-                      ? "Tỉ lệ được tính từ chiều cao bạn nhập."
-                      : "Tỉ lệ được tính từ mốc chuẩn ở ảnh đầu."}{" "}
-                    Ảnh bên dùng chung chiều cao với ảnh trước.
-                  </p>
-                  {result.crossCheck != null && (
-                    <p className={result.crossCheck > 5 ? "warning" : ""}>
+                  {result.qualityWarning && (
+                    <p className="warning">{result.qualityWarning}</p>
+                  )}
+                  {result.calibration === "multi" ? (
+                    <p>
+                      Đo riêng bằng thẻ ở từng góc. Độ lệch giữa các lần đo{" "}
+                      {result.checks
+                        .map(
+                          (c) =>
+                            c.axis.toLowerCase() +
+                            " " +
+                            c.pct.toFixed(1).replace(".", ",") +
+                            "%",
+                        )
+                        .join(" · ")}
+                      .
+                    </p>
+                  ) : (
+                    <p>
+                      {result.calibration === "height"
+                        ? "Tỉ lệ được tính từ chiều cao bạn nhập."
+                        : "Tỉ lệ được tính từ mốc chuẩn ở ảnh đầu."}{" "}
+                      Ảnh bên dùng chung chiều cao với ảnh trước.
+                    </p>
+                  )}
+                  {!result.qualityWarning && result.crossCheck != null && (
+                    <p className={result.crossCheck > 3 ? "warning" : ""}>
                       Tỉ lệ dài/rộng ở ảnh trên lệch{" "}
                       {result.crossCheck.toFixed(1).replace(".", ",")}% so với
                       hai ảnh đầu. Đây là kiểm tra giữa ảnh, không phải sai số
@@ -308,11 +445,13 @@ function App() {
                     </p>
                   )}
                   <p>
-                    {result.silhouettes
-                      ? "Dựng từ " +
-                        result.silhouettes.length +
-                        " góc. Phần lõm và bề mặt bị che có thể thiếu."
-                      : "Chỉ hiển thị khung bao theo kích thước. Chưa dựng được bề mặt từ đường viền."}
+                    {result.rounded
+                      ? "Mô hình tròn chỉ ước tính hình dáng."
+                      : result.silhouettes
+                        ? "Dựng từ " +
+                          result.silhouettes.length +
+                          " góc. Phần lõm và bề mặt bị che có thể thiếu."
+                        : "Chỉ hiển thị khung bao theo kích thước. Chưa dựng được bề mặt từ đường viền."}
                   </p>
                 </>
               ) : result.lidar ? (
@@ -394,7 +533,14 @@ function App() {
               }}
             />
           ) : modal === "verify" && result ? (
-            <Verify dims={result.dims} />
+            <Verify
+              model={result}
+              onResult={(updated) => {
+                show("");
+                setResult(updated);
+                window.scrollTo(0, 0);
+              }}
+            />
           ) : modal === "history" ? (
             <>
               <DialogHeader>
@@ -419,7 +565,13 @@ function App() {
                   >
                     <strong>{item.dims.map(cm).join(" × ")}</strong>
                     <small>
-                      {item.practice ? "Mẫu · " : item.lidar ? "LiDAR · " : ""}
+                      {item.measured
+                        ? "Đã chỉnh · "
+                        : item.practice
+                          ? "Mẫu · "
+                          : item.lidar
+                            ? "LiDAR · "
+                            : ""}
                       {new Date(item.id).toLocaleString("vi-VN")}
                     </small>
                   </button>

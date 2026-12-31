@@ -176,16 +176,33 @@ export function profile({ data, width: w, height: h }, mask, [l, t, r, b]) {
       }
       if (j % 4 === 2)
         colors.push(
-          (data[4 * p] << 16) + (data[4 * p + 1] << 8) + data[4 * p + 2],
+          mask[p]
+            ? (data[4 * p] << 16) + (data[4 * p + 1] << 8) + data[4 * p + 2]
+            : null,
         );
     }
+    // Never project the table or a card onto the sides of a curved object.
+    const inside = colors
+      .map((c, i) => (c === null ? -1 : i))
+      .filter((i) => i !== -1);
+    if (inside.length)
+      for (let k = 0; k < colors.length; k++) {
+        if (colors[k] == null)
+          colors[k] =
+            colors[
+              inside.reduce((a, b) =>
+                Math.abs(b - k) < Math.abs(a - k) ? b : a,
+              )
+            ];
+      }
     rows.push([left / 96, right / 96, ...colors]);
   }
-  const ok = rows.filter(([a, b]) => b - a > 0.04).length >= 86;
+  const ok = rows.filter(([a, b, c]) => b - a > 0.04 && c != null).length >= 86;
   if (!ok) return null;
   for (let i = 0; i < 96; i++) {
-    if (rows[i][1] - rows[i][0] < 0.04)
-      rows[i] = rows[i - 1] || rows.find(([a, b]) => b - a >= 0.04);
+    if (rows[i][1] - rows[i][0] < 0.04 || rows[i][2] === null)
+      rows[i] =
+        rows[i - 1] || rows.find(([a, b, c]) => b - a >= 0.04 && c != null);
   }
   return rows;
 }

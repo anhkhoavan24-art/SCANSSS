@@ -1,3 +1,4 @@
+import { roundSurface } from "./round.js";
 import { surface } from "./surface.js";
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
@@ -171,6 +172,8 @@ export function hull(model) {
           new T.MeshStandardMaterial({ ...props, side: T.DoubleSide }),
         );
   }
+  if (model.rounded && model.silhouettes && profiles?.[0] && profiles[1])
+    return roundSurface(model);
   if (model.silhouettes) return surface(model);
 
   if (!profiles?.every(Boolean))

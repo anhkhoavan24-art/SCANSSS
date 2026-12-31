@@ -1148,3 +1148,96 @@ select {
   white-space: normal;
   line-height: 1.18;
 }
+
+.multi {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-radius: 12px;
+  padding: 9px 10px;
+  background: #f3f4ef;
+  min-height: 44px;
+  font-size: 0.94rem;
+  font-weight: 600;
+}
+.multi input {
+  width: 20px;
+  height: 20px;
+  accent-color: #bc3505;
+}
+.scan .refine button:first-child {
+  color: #00655b;
+  background: #e7f7f2;
+  border-color: #b6ded5;
+  gap: 7px;
+  flex: 1.5;
+}
+.scan .refine button:last-child:not(:first-child) {
+  color: #343c39;
+}
+.refine svg {
+  width: 18px !important;
+}
+.guided .ref select {
+  font-size: 16px;
+}
+.guided .ref input {
+  font-size: 16px;
+}
+.compare-head,
+.compare-axis {
+  display: grid;
+  grid-template-columns: 1fr 1.05fr 1.22fr;
+  gap: 9px;
+}
+.compare-head {
+  font-size: 0.89rem;
+  color: #62645f;
+}
+.compare-axis input {
+  font-size: 16px;
+  width: 100%;
+}
+.stats small,
+.compare-axis small {
+  display: block;
+  color: #666;
+  font-size: 0.85rem;
+}
+.excess {
+  color: #ae3807;
+}
+.guided .issue,
+.guided .hint {
+  overflow-wrap: anywhere;
+}
+.guided article > [role="alert"] {
+  margin: 0;
+}
+
+.shape-options {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 4px;
+  background: #f0f1ed;
+  border-radius: 16px;
+  padding: 4px;
+}
+.shape-options button {
+  border-radius: 12px;
+  min-height: 44px;
+  padding: 5px;
+  color: #474844;
+  font-weight: 650;
+}
+.shape-options button[aria-pressed="true"] {
+  background: white;
+  box-shadow: 0 1px 5px #1f1b151c;
+  color: #b43a04;
+}
+.guided .guide-area .guides div + div {
+  width: 65%;
+  white-space: nowrap;
+  font-size: 0.83rem;
+  text-align: center;
+}

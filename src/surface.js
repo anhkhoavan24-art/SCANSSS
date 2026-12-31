@@ -16,6 +16,17 @@ export function surface({ silhouettes, dims: [w, d, h], profiles }) {
         if (occupied(silhouettes, x, y, z))
           field.setCell(x + 2, y + 2, z + 2, 1);
       }
+  // A narrow separable filter interpolates the binary steps before meshing.
+  // Keep a padded border and preserve thin walls along any single axis.
+  const size = N + 4,
+    tmp = new Float32Array(field.field.length);
+  for (const stride of [1, size, size * size]) {
+    const a = field.field;
+    for (let i = stride; i < a.length - stride; i++)
+      tmp[i] = a[i] * 0.62 + (a[i - stride] + a[i + stride]) * 0.19;
+    a.set(tmp);
+    tmp.fill(0);
+  }
   field.update();
   if (field.count > field.positionArray.length / 3 || !field.count) {
     field.geometry.dispose();

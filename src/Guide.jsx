@@ -123,16 +123,18 @@ export function Guide({ begin, help, resume }) {
       <div className="howto">
         <p>
           <b>Chọn nền trơn, khác màu vật.</b> Chừa khoảng trống quanh vật và
-          tránh bóng đổ. Giữ máy ở 1×, không chụp chéo.
+          tránh bóng đổ. Giữ máy 1×, lùi xa để bớt méo. Chụp ngang tâm vật,
+          tránh nhìn từ trên xuống ở hai ảnh đầu.
         </p>
         <p>
-          <b>Chỉ cần thẻ ở ảnh đầu.</b> Dựng ngang thẻ trống cỡ thẻ ATM cạnh
-          vật, cùng khoảng cách đến máy với tâm vật. Không có thẻ? Sau khi chụp,
-          nhập chiều cao thật của vật theo cm.
+          <b>Dựng thẻ trống 85,6 mm</b> nằm ngang cạnh vật, cách máy bằng khoảng
+          cách từ máy đến tâm vật. Để kiểm tra chéo, chọn dùng thẻ ở mỗi góc.
+          Không có thẻ, nhập chiều cao thật theo cm.
         </p>
         <p>
-          <b>Chụp xong mới căn khung.</b> Chạm ảnh thu nhỏ để chỉnh. Nếu nhận
-          sai, chạm hai góc đối diện quanh vật.
+          <b>Kiểm tra từng góc.</b> Nếu viền dính nền hoặc cuống, chọn “Chạm để
+          tách vật” rồi chạm giữa thân vật. Khung cam phải sát vật ở cả bốn
+          cạnh.
         </p>
       </div>
       {resume ? (
