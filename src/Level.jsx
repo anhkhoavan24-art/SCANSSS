@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Axis3D, Check } from "lucide-react";
 import { cameraTilt } from "./level.js";
 
-export function Level({ overhead }) {
+export function Level({ overhead, reading }) {
   const [status, change] = useState("off");
   const [angle, setAngle] = useState(null);
   useEffect(() => {
@@ -15,6 +15,7 @@ export function Level({ overhead }) {
     function listen({ beta, gamma }) {
       const next = cameraTilt(beta, gamma, overhead);
       if (next == null) return;
+      reading.current = { angle: next, time: performance.now() };
       setAngle(next);
       clearTimeout(timeout);
       timeout = setTimeout(stale, 4000);
@@ -23,10 +24,11 @@ export function Level({ overhead }) {
     timeout = setTimeout(stale, 4000);
     window.addEventListener("deviceorientation", listen);
     return () => {
+      reading.current = null;
       window.removeEventListener("deviceorientation", listen);
       clearTimeout(timeout);
     };
-  }, [status, overhead]);
+  }, [status, overhead, reading]);
   if (!window.DeviceOrientationEvent) return null;
   async function toggle() {
     if (status === "on") {

@@ -216,13 +216,17 @@ export default function Viewer({ model }) {
             ? model.pointsOnly
               ? "Đám mây điểm"
               : "Lưới 3D"
-            : model.rounded
-              ? "Lát cắt elip"
-              : model.silhouettes
-                ? model.silhouettes.length + " góc chụp"
-                : model.profiles?.every(Boolean)
-                  ? "Dựng từ ảnh"
-                  : "Khung bao"}
+            : model.boxMode
+              ? "Mặt hộp"
+              : model.fruit
+                ? "Quả tròn dẹt"
+                : model.rounded
+                  ? "Lát cắt elip"
+                  : model.silhouettes
+                    ? model.silhouettes.length + " góc chụp"
+                    : model.profiles?.every(Boolean)
+                      ? "Dựng từ ảnh"
+                      : "Khung bao"}
       </div>
       <Button
         variant="ghost"

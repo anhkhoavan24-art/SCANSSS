@@ -137,7 +137,10 @@ export function analyse(
   const ref =
     detectCard &&
     cardCandidates.sort(
-      (a, b) => Math.abs(a.ratio - 1.586) - Math.abs(b.ratio - 1.586),
+      (a, b) =>
+        Math.abs(a.ratio - 1.586) -
+        Math.abs(b.ratio - 1.586) +
+        0.4 * (b.fill - a.fill),
     )[0];
   const obj = parts.find((p) => p !== ref && (!ref || separated(p, ref)));
   // A card alone must never serve as both reference and target.
@@ -154,6 +157,7 @@ export function analyse(
     found: refFound && objectFound,
     objectFound,
     refFound,
+    cardBounds: ref ? [ref.l, ref.t, ref.r, ref.b] : null,
     cardRatio: ref?.ratio,
     cardFill: ref?.fill,
   };
@@ -338,7 +342,7 @@ export function reconstruct(views) {
 }
 
 export function checkView(
-  { box, line, pixels, objectFound, refFound, cardRatio, cardFill },
+  { box, line, pixels, objectFound, refFound, cardRatio, cardFill, cardBounds },
   mm,
   edited,
   views,
@@ -366,6 +370,17 @@ export function checkView(
     return "Thẻ có vẻ bị nghiêng hoặc khuất. Chụp thẳng hoặc căn lại hai chấm xanh.";
   if (mm === 85.6 && Math.abs(c - e) > Math.abs(a - d) * 0.14)
     return "Thẻ đang nghiêng. Đặt cạnh dài nằm ngang rồi chụp lại.";
+  if (mm === 85.6 && edited.line && refFound && cardBounds) {
+    const [x, y, u, v] = cardBounds;
+    const onCard = (px, py) =>
+      px >= x - 6 && px <= u + 6 && py >= y - 6 && py <= v + 6;
+    if (
+      onCard(a, c) &&
+      onCard(d, e) &&
+      Math.hypot(d - a, c - e) < (u - x) * 0.93
+    )
+      return "Đường xanh mới đi qua một phần thẻ. Chọn đủ hai đầu cạnh dài 85,6 mm.";
+  }
   if (
     Math.min(c, e) < b &&
     Math.max(c, e) > t &&

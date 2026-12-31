@@ -8,6 +8,7 @@ import { recordShot, estimate, reviewPhoto } from "./session";
 import { selectObject } from "./select";
 import { Refine, Background, detect } from "./Refine";
 import { Level } from "./Level.jsx";
+import { BoxEditor, BoxPreview, BoxTools, pointHint } from "./BoxEditor.jsx";
 function decode(source, index, multi = false, noCard = false) {
   const w = source.videoWidth || source.naturalWidth || source.width,
     h = source.videoHeight || source.naturalHeight || source.height;
@@ -99,6 +100,7 @@ export default function Scan({
   draft,
 }) {
   const video = useRef(),
+    tilt = useRef(null),
     picker = useRef(),
     native = useRef(),
     heightField = useRef();
@@ -112,11 +114,14 @@ export default function Scan({
     [busy, load] = useState(false);
   const [err, error] = useState(""),
     [fallback, offer] = useState(null);
+  const [shape, setShape] = useState(draft?.shape || "general");
+  const fruit = shape === "fruit",
+    boxMode = shape === "box";
   const [kind, setKind] = useState(draft?.kind || "85.6"),
     [knownLength, setLength] = useState(draft?.knownLength || ""),
     [knownHeight, setHeight] = useState(draft?.knownHeight || "");
   function accept(model) {
-    finish(model, { mode, shots, kind, knownLength, knownHeight });
+    finish(model, { mode, shots, kind, knownLength, knownHeight, shape });
   }
   const locking = useRef(false);
   const multi = kind === "multi";
@@ -130,7 +135,13 @@ export default function Scan({
         shots.map((shot, i) => {
           const before = i === 0 ? kind !== "height" : multi;
           const after = i === 0 ? newKind !== "height" : newKind === "multi";
-          if (before === after || shot.edited.box || shot.seed) return shot;
+          if (
+            before === after ||
+            shot.edited.box ||
+            shot.seed ||
+            (!after && shot.refFound && shot.objectFound)
+          )
+            return shot;
           const found = detect(shot.pixels, after, shot.threshold);
           return {
             ...shot,
@@ -145,6 +156,8 @@ export default function Scan({
   }
   const scale = {
     kind,
+    fruit,
+    box: boxMode,
     mm: multi
       ? 85.6
       : kind === "height"
@@ -261,6 +274,9 @@ export default function Scan({
       else {
         if (!source?.videoWidth || source.readyState < 2) throw Error();
         data = decode(source, index, multi, kind === "height");
+        const reading = tilt.current;
+        if (reading && performance.now() - reading.time < 1500)
+          data.tilt = reading.angle;
       }
       const next = recordShot(shots, index, data);
       setShots(next.shots);
@@ -342,14 +358,27 @@ export default function Scan({
         : "Chọn ảnh";
   const correction = React.useMemo(
     () => (photo ? reviewPhoto(photo, index, scale) : null),
-    [photo, index, kind, scale.mm],
+    [photo, index, kind, scale.mm, shape],
   );
   const [target, aim] = useState(null);
   useEffect(() => {
     aim(null);
   }, [index, review]);
+  function beginCorners(type) {
+    aim({ type, points: [] });
+    resetMessages();
+    window.scrollTo(0, 0);
+  }
   function next() {
-    if (correction.action === "box" || correction.action === "line") {
+    if (correction.action === "face" || correction.action === "card") {
+      beginCorners(correction.action);
+      return;
+    }
+    if (correction.action === "retake") {
+      go(index, false);
+      return;
+    }
+    if (["box", "line", "select"].includes(correction.action)) {
       aim({ type: correction.action });
       resetMessages();
       window.scrollTo(0, 0);
@@ -371,7 +400,9 @@ export default function Scan({
   }
   function previous() {
     if (target) {
-      aim(null);
+      if (target.points?.length)
+        aim({ ...target, points: target.points.slice(0, -1) });
+      else aim(null);
       resetMessages();
     } else if (!review && shots[index]) go(index, true);
     else if (index > 0) go(index - 1, true);
@@ -406,9 +437,20 @@ export default function Scan({
             collect(e.dataTransfer.files[0]);
         }}
       >
-        {review ? (
+        {review && boxMode ? (
+          <BoxEditor
+            key={index}
+            title={title}
+            photo={photo}
+            setPhoto={change}
+            target={target}
+            aim={aim}
+            review={correction}
+          />
+        ) : review ? (
           <Editor
             title={title}
+            body={correction.body}
             key={index}
             photo={photo}
             setPhoto={change}
@@ -441,7 +483,12 @@ export default function Scan({
                   width: "min(100%, calc(var(--live) * " + aspect + "))",
                 }}
               >
-                <div className={"guides" + (!needsMarker ? " single" : "")}>
+                <div
+                  className={
+                    "guides" +
+                    (!needsMarker ? " single" : boxMode ? " with-box" : "")
+                  }
+                >
                   <div>{title}</div>
                   {needsMarker && (
                     <div>
@@ -455,7 +502,7 @@ export default function Scan({
                 {cameraError ? "Camera chưa sẵn sàng" : "Đang mở camera…"}
               </span>
             )}
-            {live && <Level overhead={index === 2} />}
+            {live && <Level overhead={index === 2} reading={tilt} />}
           </>
         ) : mode === "practice" ? (
           <DemoShot index={index} />
@@ -479,6 +526,54 @@ export default function Scan({
           {!target && review && index === 0 ? "Thoát quét" : "Quay lại"}
         </Button>
         {!target && strip}
+        {!target &&
+          mode !== "practice" &&
+          (review || (!index && !shots.length)) && (
+            <div
+              className="shape-options measure-shape"
+              role="group"
+              aria-label="Hình dạng cần đo"
+            >
+              {Object.entries({
+                general: "Vật bất kỳ",
+                box: "Hộp",
+                fruit: "Quả tròn dẹt",
+              }).map(([value, label]) => (
+                <button
+                  key={value}
+                  disabled={busy}
+                  aria-pressed={shape === value}
+                  onClick={() => {
+                    setShape(value);
+                    if (
+                      value === "box" &&
+                      !["85.6", "height", "multi"].includes(kind)
+                    )
+                      switchKind("85.6");
+                    resetMessages();
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+        {!target && boxMode && needsMarker && index !== 2 && (
+          <details
+            className={review ? "card-guide after-review" : "card-guide"}
+            key={review ? "review-guide" : "capture-guide"}
+          >
+            <summary>Cách đặt thẻ và chọn 4 góc</summary>
+            <img
+              src="./dat-the-hop.svg"
+              alt="Dựng thẻ cạnh hộp, mặt thẻ và mặt trước hộp thẳng hàng. Chọn góc trên trái trước rồi đi theo chiều kim đồng hồ."
+            />
+            <p className="hint">
+              Đặt một chiếc thước thẳng sát mặt hộp. Dựng thẻ dọc theo thước rồi
+              lấy thước ra. Chừa khoảng trống giữa hộp và thẻ.
+            </p>
+          </details>
+        )}
         {!review ? (
           <>
             {shots.length > 0 && index >= shots.length && (
@@ -488,14 +583,28 @@ export default function Scan({
               </p>
             )}
             <p className="hint">
-              <b>{directions[index]}</b>{" "}
-              {needsMarker
+              <b>
+                {boxMode
+                  ? [
+                      "Chụp thẳng vào mặt trước, chỉ thấy một mặt hộp.",
+                      "Sang phải 90°, chụp thẳng vào mặt bên.",
+                      "Nhìn thẳng từ trên, để mặt trước ở đáy ảnh.",
+                    ][index]
+                  : fruit && index === 0
+                    ? "Đặt quả đứng, cuống ở trên. Giữ ống kính ngang tâm quả."
+                    : directions[index]}
+              </b>{" "}
+              {needsMarker && boxMode
                 ? index === 2
-                  ? "Kê thẻ nằm ngang ở nửa chiều cao vật, cùng mặt phẳng với tâm vật."
-                  : "Dựng thẻ ngang cạnh vật, mặt thẻ hướng về máy, cùng độ sâu với tâm vật."
-                : index === 0
-                  ? "Không cần thẻ. Nhập chiều cao thật theo cm khi kiểm tra ảnh."
-                  : "Cất thẻ nếu có, tránh che vật."}
+                  ? "Kê thẻ ngang bằng nắp hộp."
+                  : "Dựng thẻ ngang cạnh hộp, mặt thẻ ngang bằng mặt hộp đang chụp."
+                : needsMarker
+                  ? index === 2
+                    ? "Kê thẻ nằm ngang ở nửa chiều cao vật, cùng mặt phẳng với tâm vật."
+                    : "Dựng thẻ ngang cạnh vật, mặt thẻ hướng về máy, cùng độ sâu với tâm vật."
+                  : index === 0
+                    ? "Không cần thẻ. Nhập chiều cao thật theo cm khi kiểm tra ảnh."
+                    : "Cất thẻ nếu có, tránh che vật."}
             </p>
             {mode !== "practice" && index === 0 && !shots.length && (
               <label className="ref">
@@ -559,15 +668,17 @@ export default function Scan({
         ) : target ? (
           <>
             <p role="status" className="tap-note">
-              {target.type === "select"
-                ? "Chạm giữa thân vật, tránh vùng bị lóa, cuống và nền."
-                : target.type === "box"
-                  ? target.first
-                    ? "Chạm góc dưới bên phải của khung ôm sát vật."
-                    : "Chạm góc trên bên trái của khung ôm sát vật."
-                  : target.first
-                    ? "Chạm đầu kia của cạnh chuẩn."
-                    : "Chạm một đầu cạnh dài của thẻ hoặc thước."}
+              {target.points
+                ? pointHint(target)
+                : target.type === "select"
+                  ? "Chạm giữa thân vật, tránh vùng bị lóa, cuống và nền."
+                  : target.type === "box"
+                    ? target.first
+                      ? "Chạm góc dưới bên phải của khung ôm sát vật."
+                      : "Chạm góc trên bên trái của khung ôm sát vật."
+                    : target.first
+                      ? "Chạm đầu kia của cạnh chuẩn."
+                      : "Chạm một đầu cạnh dài của thẻ hoặc thước."}
             </p>
             <Button
               variant="outline"
@@ -594,9 +705,13 @@ export default function Scan({
                     <option value="85.6">Thẻ ở ảnh đầu</option>
                     <option value="multi">Thẻ ở mỗi ảnh</option>
                     <option value="height">Biết chiều cao</option>
-                    <option value="210">A4 · 210 mm</option>
-                    <option value="297">A4 · 297 mm</option>
-                    <option value="custom">Thước riêng</option>
+                    {!boxMode && (
+                      <>
+                        <option value="210">A4 · 210 mm</option>
+                        <option value="297">A4 · 297 mm</option>
+                        <option value="custom">Thước riêng</option>
+                      </>
+                    )}
                   </select>
                 </label>
                 {kind === "height" ? (
@@ -629,26 +744,39 @@ export default function Scan({
                 ) : null}
               </>
             )}
-            <Refine
-              photo={photo}
-              change={change}
-              aim={aim}
-              reset={resetMessages}
-              detectCard={needsMarker}
-            />
-            <p
-              role="status"
-              className={correction.action ? "issue warning" : "hint"}
-            >
-              {correction.message ||
-                (needsMarker
-                  ? "Căn khung cam sát vật. Đường xanh nối hai đầu cạnh chuẩn."
-                  : "Căn khung cam sát vật, kể cả phần nhô ra.")}
-            </p>
-            {correction.warning && !fallback && (
-              <p className="hint">
-                Viền chưa rõ. Bạn vẫn có thể xem khung bao.
-              </p>
+            {boxMode ? (
+              <BoxPreview
+                review={correction}
+                index={index}
+                scale={scale}
+                needsMarker={needsMarker}
+              />
+            ) : (
+              <>
+                <Refine
+                  photo={photo}
+                  change={change}
+                  aim={aim}
+                  reset={resetMessages}
+                  detectCard={needsMarker}
+                />
+                <p
+                  role="status"
+                  className={correction.action ? "issue warning" : "hint"}
+                >
+                  {correction.message ||
+                    (fruit
+                      ? "Kiểm tra viền xanh ngọc ôm thân quả, bỏ cuống và bóng. Nét đứt là hai trục đo."
+                      : needsMarker
+                        ? "Căn khung cam sát vật. Đường xanh nối hai đầu cạnh chuẩn."
+                        : "Căn khung cam sát vật, kể cả phần nhô ra.")}
+                </p>
+                {correction.warning && !fallback && (
+                  <p className="hint">
+                    Viền chưa rõ. Bạn vẫn có thể xem khung bao.
+                  </p>
+                )}
+              </>
             )}
             {fallback ? (
               <>
@@ -671,6 +799,10 @@ export default function Scan({
               <Button onClick={next}>
                 {{
                   box: "Khoanh vật bằng 2 chạm",
+                  select: "Chọn lại thân quả",
+                  retake: "Chụp lại cho thẳng",
+                  face: "Chọn 4 góc mặt hộp",
+                  card: "Chọn 4 góc thẻ",
                   line: "Đặt lại thước",
                   height: "Nhập chiều cao",
                   length: "Nhập chiều dài",
@@ -681,6 +813,14 @@ export default function Scan({
                       ? "Chụp mặt bên phải"
                       : "Xem kết quả 3D")}
               </Button>
+            )}
+            {boxMode && (
+              <BoxTools
+                review={correction}
+                needsMarker={needsMarker}
+                begin={beginCorners}
+                retake={() => go(index, false)}
+              />
             )}
             {shots.length === 1 && correction.action && (
               <Button variant="outline" onClick={() => go(1, false)}>
@@ -703,43 +843,47 @@ export default function Scan({
                 Không có thẻ · Nhập chiều cao
               </Button>
             )}
-            <div className="pair">
-              {correction.action !== "box" && (
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    aim({ type: "box" });
-                    window.scrollTo(0, 0);
-                    resetMessages();
-                  }}
-                >
-                  Khoanh lại vật
-                </Button>
-              )}
-              {needsMarker && correction.action !== "line" && (
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    aim({ type: "line" });
-                    window.scrollTo(0, 0);
-                    resetMessages();
-                  }}
-                >
-                  Đặt lại thước
-                </Button>
-              )}
-              <Button variant="outline" onClick={() => go(index, false)}>
-                Chụp lại
-              </Button>
-            </div>
-            <details key={index}>
-              <summary>Chỉnh phần nền thừa</summary>
-              <Background
-                detectCard={needsMarker}
-                photo={photo}
-                change={change}
-              />
-            </details>
+            {!boxMode && (
+              <>
+                <div className="pair">
+                  {correction.action !== "box" && (
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        aim({ type: "box" });
+                        window.scrollTo(0, 0);
+                        resetMessages();
+                      }}
+                    >
+                      Khoanh lại vật
+                    </Button>
+                  )}
+                  {needsMarker && correction.action !== "line" && (
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        aim({ type: "line" });
+                        window.scrollTo(0, 0);
+                        resetMessages();
+                      }}
+                    >
+                      Đặt lại thước
+                    </Button>
+                  )}
+                  <Button variant="outline" onClick={() => go(index, false)}>
+                    Chụp lại
+                  </Button>
+                </div>
+                <details key={index}>
+                  <summary>Chỉnh phần nền thừa</summary>
+                  <Background
+                    detectCard={needsMarker}
+                    photo={photo}
+                    change={change}
+                  />
+                </details>
+              </>
+            )}
           </>
         )}
         {err && err !== correction?.message && <p role="alert">{err}</p>}
@@ -768,7 +912,16 @@ function DemoShot({ index }) {
     <img className="example" alt={"Cốc mẫu · " + angles[index]} src={image} />
   );
 }
-function Editor({ title, photo, setPhoto, showLine, target, aim, error }) {
+function Editor({
+  title,
+  photo,
+  setPhoto,
+  showLine,
+  target,
+  aim,
+  error,
+  body,
+}) {
   const drag = useRef(),
     frame = useRef(),
     [active, setActive] = useState(null);
@@ -910,9 +1063,51 @@ function Editor({ title, photo, setPhoto, showLine, target, aim, error }) {
             ")"
           }
           fill={photo.seed ? "#00dccc" : "#ff561b"}
-          opacity={target?.type === "select" ? 0 : photo.seed ? 0.5 : 0.35}
+          opacity={
+            target?.type === "select"
+              ? 0
+              : body
+                ? 0.08
+                : photo.seed
+                  ? 0.5
+                  : 0.35
+          }
         />
-        <rect x={l} y={t} width={r - l} height={b - t} />
+        <rect
+          x={l}
+          y={t}
+          width={r - l}
+          height={b - t}
+          opacity={body && target?.type !== "box" ? 0.35 : 1}
+        />
+        {body && !target && (
+          <g
+            className="fruit-fit"
+            transform={
+              "translate(" +
+              body.cx +
+              " " +
+              body.cy +
+              ") rotate(" +
+              (body.angle * 180) / Math.PI +
+              ")"
+            }
+          >
+            <ellipse rx={body.rx} ry={body.ry} />
+            <path
+              d={
+                "M" +
+                -body.rx +
+                " 0H" +
+                body.rx +
+                "M0 " +
+                -body.ry +
+                "V" +
+                body.ry
+              }
+            />
+          </g>
+        )}
         {showLine && <line {...{ x1, y1, x2, y2 }} />}
       </svg>
       {target?.first && (

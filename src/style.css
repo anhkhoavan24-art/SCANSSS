@@ -448,6 +448,24 @@ li:before {
   width: 85%;
   height: 81%;
 }
+.guides.with-box {
+  align-items: flex-end;
+  bottom: 32%;
+}
+.guides.with-box div:first-child {
+  height: auto;
+  aspect-ratio: 1.2;
+  width: 39%;
+}
+.guides.with-box div + div {
+  width: 55%;
+}
+@media (max-width: 899px) {
+  .guided .capture.live:has(.with-box) {
+    height: clamp(220px, 36svh, 440px);
+    --live: clamp(220px, 36svh, 440px);
+  }
+}
 .level {
   display: flex;
   position: absolute;
@@ -1360,4 +1378,65 @@ select {
   background: white;
   box-shadow: 0 1px 5px #1f1b151c;
   color: #b43a04;
+}
+.measure-shape {
+  grid-template-columns: 1fr 0.7fr 1.2fr;
+  font-size: 0.95rem;
+}
+.measure-shape button {
+  line-height: 1.2;
+}
+.fruit-fit ellipse,
+.fruit-fit path,
+.box-editor polyline {
+  vector-effect: non-scaling-stroke;
+  stroke-width: 2.5;
+  stroke: #00e6ce;
+  fill: #00e6ce22;
+  filter: drop-shadow(0 0 1px #182b2c);
+}
+.fruit-fit path {
+  stroke: white;
+  stroke-width: 1.8;
+  fill: none;
+  stroke-dasharray: 5 4;
+}
+.box-editor .face {
+  stroke: #ff5b16;
+  fill: #ff5b1615;
+}
+.box-editor .card {
+  stroke: #0878ff;
+  fill: #0878ff19;
+}
+.box-editor .chosen {
+  pointer-events: none;
+  background: #b43200;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-style: normal;
+  color: white;
+  width: 26px;
+  height: 26px;
+}
+.box-editor .chosen.card {
+  background: #1753ae;
+}
+.box-size {
+  color: #136251;
+  font-size: 1rem;
+}
+.card-guide summary {
+  color: #1152a3;
+  font-weight: 650;
+  cursor: pointer;
+}
+.card-guide.after-review {
+  order: 1;
+}
+.card-guide img {
+  width: 100%;
+  height: auto;
+  margin-bottom: 8px;
 }

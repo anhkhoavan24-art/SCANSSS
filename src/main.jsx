@@ -258,8 +258,8 @@ function App() {
               <h1>Quét vật thể 3D</h1>
 
               <p>
-                Chụp 2 hoặc 3 góc. Dùng thẻ ở từng góc để kiểm tra chéo, hoặc
-                nhập chiều cao thật nếu không có thẻ.
+                Chọn Hộp, Quả tròn dẹt hoặc Vật bất kỳ. Chụp 2 hoặc 3 góc với
+                thẻ làm mốc hoặc nhập chiều cao thật.
               </p>
               {native && (
                 <Button onClick={() => native.postMessage("start")}>
@@ -318,9 +318,9 @@ function App() {
                   <div key={name}>
                     {name}
                     <strong>{cm(result.dims[i])}</strong>
-                    {result.measured && (
+                    {(result.measured || result.calibration === "height") && (
                       <small>
-                        {result.measured[i] != null
+                        {result.measured?.[i] != null
                           ? "Thước"
                           : result.calibration === "height" && i === 2
                             ? "Bạn nhập"
@@ -330,6 +330,19 @@ function App() {
                   </div>
                 ))}
               </div>
+              {result.boxMode && (
+                <p>
+                  <b>Đo theo mặt hộp.</b> Dài là bề ngang mặt trước, rộng là bề
+                  ngang mặt phải. Kiểm tra khung xanh ôm đúng thẻ nếu cả ba
+                  chiều cùng bị lệch.
+                </p>
+              )}
+              {result.fruit && (
+                <p>
+                  <b>Đo theo viền quả.</b> Hai bề ngang được đo riêng. Chiều cao
+                  theo trục ngắn của thân quả hoặc theo số bạn nhập.
+                </p>
+              )}
               {result.silhouettes &&
                 result.profiles?.[0] &&
                 result.profiles[1] && (
@@ -358,8 +371,8 @@ function App() {
                     </div>
                     {result.rounded && (
                       <p>
-                        Lát cắt elip theo ảnh trước và bên phù hợp với quả tròn.
-                        Hình này bỏ qua các lỗ và hõm. Kích thước giữ nguyên.
+                        Công tắc này chỉ đổi hình 3D. Để đo lại thân quả, chọn
+                        “Chỉnh lại ảnh và mốc đo” rồi “Quả tròn dẹt”.
                       </p>
                     )}
                   </>
@@ -446,13 +459,17 @@ function App() {
                     </p>
                   )}
                   <p>
-                    {result.rounded
-                      ? "Mô hình tròn chỉ ước tính hình dáng."
-                      : result.silhouettes
-                        ? "Dựng từ " +
-                          result.silhouettes.length +
-                          " góc. Phần lõm và bề mặt bị che có thể thiếu."
-                        : "Chỉ hiển thị khung bao theo kích thước. Chưa dựng được bề mặt từ đường viền."}
+                    {result.boxMode
+                      ? "Mô hình hộp chữ nhật theo số đo từ " +
+                        result.viewCount +
+                        " góc."
+                      : result.rounded
+                        ? "Mô hình tròn chỉ ước tính hình dáng."
+                        : result.silhouettes
+                          ? "Dựng từ " +
+                            result.silhouettes.length +
+                            " góc. Phần lõm và bề mặt bị che có thể thiếu."
+                          : "Chỉ hiển thị khung bao theo kích thước. Chưa dựng được bề mặt từ đường viền."}
                   </p>
                 </>
               ) : result.lidar ? (
@@ -497,6 +514,7 @@ function App() {
                   <Download />
                   Tải{" "}
                   {result.imported ||
+                  result.boxMode ||
                   result.silhouettes ||
                   result.profiles?.every(Boolean)
                     ? "mô hình"

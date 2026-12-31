@@ -114,19 +114,19 @@ export function Guide({ begin, help, resume, watch }) {
       <Steps />
       <div className="howto">
         <p>
-          <b>Đặt vật trên nền trơn.</b> Với vật thấp, kê lên bục vững. Giữ máy
-          thẳng đứng, ống kính ngang tâm vật ở hai ảnh đầu. Nếu biết chiều cao,
-          nhập số đo theo cm khi kiểm tra ảnh.
+          <b>Hộp.</b> Chọn “Hộp” rồi chụp thẳng từng mặt. Dựng thẻ ngang cạnh
+          hộp, mặt thẻ ngang bằng mặt đang đo. Kiểm tra bốn góc cam của mặt hộp
+          và bốn góc xanh của thẻ.
         </p>
         <p>
-          <b>Chưa biết chiều cao?</b> Dựng thẻ trống 85,6 mm cạnh vật. Để cạnh
-          dài nằm ngang, mặt thẻ hướng về máy, cùng độ sâu với tâm vật. Nếu dùng
-          thẻ ở mỗi góc, di chuyển cả thẻ khi đổi góc.
+          <b>Quả tròn dẹt.</b> Kê quả lên bục, cuống hướng lên. Giữ ống kính
+          ngang tâm quả. Chọn “Quả tròn dẹt” và kiểm tra viền xanh ngọc. Nếu
+          dùng thẻ, đặt thẻ cùng độ sâu với tâm quả.
         </p>
         <p>
-          <b>Kiểm tra từng góc.</b> Nếu viền dính nền hoặc cuống, chọn “Chạm để
-          tách vật” rồi chạm giữa thân vật. Khung cam phải sát vật ở cả bốn
-          cạnh.
+          <b>Chọn mốc.</b> Dùng thẻ trống 85,6 × 54 mm. Chọn “Thẻ ở mỗi ảnh” để
+          kiểm tra chéo hoặc “Biết chiều cao” để nhập cm. Với vật khác, dùng nền
+          trơn và chọn “Chạm để tách vật” nếu viền dính nền.
         </p>
       </div>
       {resume ? (

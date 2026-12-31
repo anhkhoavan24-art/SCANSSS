@@ -9,6 +9,8 @@ import {
   N,
   occupied,
 } from "./measure.js";
+import { fitFruit, fruitProfile } from "./fruit.js";
+import { reviewBox } from "./box.js";
 
 // Store every shot first. A missing marker cannot interrupt the camera session.
 export function recordShot(shots, index, photo) {
@@ -18,6 +20,32 @@ export function recordShot(shots, index, photo) {
   return { shots: next, index: done ? 0 : next.length, review: done };
 }
 export function reviewPhoto(photo, index, scale) {
+  if (scale.box) return reviewBox(photo, index, scale);
+  if (!scale.fruit) return validatePhoto(photo, index, scale);
+  const body = fitFruit(photo, index === 2);
+  const advice = validatePhoto(photo, index, scale);
+  if (photo.tilt > 6)
+    return {
+      body,
+      action: "retake",
+      message:
+        "Máy lệch " +
+        photo.tilt +
+        "°. " +
+        (index === 2
+          ? "Chụp thẳng từ trên xuống."
+          : "Giữ điện thoại thẳng đứng, ống kính ngang tâm quả rồi chụp lại."),
+    };
+  if (!body)
+    return {
+      action: "select",
+      message:
+        "Chưa thấy rõ viền quả. Chạm giữa vỏ, tránh cuống và vùng lóa. Nếu vẫn thiếu viền, chụp lại trên nền trơn.",
+    };
+  if (advice.action) return { ...advice, body };
+  return { body };
+}
+function validatePhoto(photo, index, scale) {
   const [l, t, r, b] = photo.box;
   const { width: w, height: h } = photo.pixels;
   if (!photo.objectFound && !photo.edited.box)
@@ -62,6 +90,7 @@ export function reviewPhoto(photo, index, scale) {
     const issue = checkView(photo, scale.mm, photo.edited, []);
     if (issue) return { action: "line", message: issue };
   }
+  if (scale.fruit) return {};
   const silhouette = sampleMask(photo.mask, w, h, photo.box);
   const warning = assessMask(silhouette);
   return { silhouette: warning ? null : silhouette, warning };
@@ -72,11 +101,21 @@ export function estimate(shots, scale) {
   const reviews = shots.map((s, i) => reviewPhoto(s, i, scale));
   const invalid = reviews.findIndex((r) => r.action);
   if (invalid >= 0) return { ...reviews[invalid], index: invalid };
-  const ratios = shots.map(({ box: [l, t, r, b] }) => (r - l) / (b - t));
+  // Only substitute the lengths used for scaling. The original photo,
+  // selection and card endpoints remain in the camera coordinate system.
+  const spans = shots.map((shot, i) => {
+    const body = reviews[i].body;
+    return body
+      ? { box: [0, 0, 2 * body.rx, 2 * body.ry], line: shot.line }
+      : shot;
+  });
+  const ratios = spans.map(({ box: [l, t, r, b] }, i) =>
+    scale.box ? reviews[i].size[0] / reviews[i].size[1] : (r - l) / (b - t),
+  );
+  const physical = (i) =>
+    scale.box ? reviews[i].size : measure(spans[i], scale.mm);
   let [length, height] =
-    scale.kind === "height"
-      ? [ratios[0] * scale.mm, scale.mm]
-      : measure(shots[0], scale.mm);
+    scale.kind === "height" ? [ratios[0] * scale.mm, scale.mm] : physical(0);
   let width = height * ratios[1];
   const checks = [];
   const multi = scale.kind === "multi";
@@ -84,11 +123,11 @@ export function estimate(shots, scale) {
     shots.length === 3 ? deviation(ratios[2], length / width) : null;
   const pct = (n) => n.toFixed(1).replace(".", ",") + "%";
   if (multi) {
-    const [sideWidth, sideHeight] = measure(shots[1], scale.mm);
+    const [sideWidth, sideHeight] = physical(1);
     checks.push({ axis: "Cao", first: height, second: sideHeight, index: 1 });
     width = sideWidth;
     if (shots[2]) {
-      const [topLength, topWidth] = measure(shots[2], scale.mm);
+      const [topLength, topWidth] = physical(2);
       checks.push(
         { axis: "Dài", first: length, second: topLength, index: 2 },
         { axis: "Rộng", first: width, second: topWidth, index: 2 },
@@ -114,7 +153,9 @@ export function estimate(shots, scale) {
           cm(second) +
           " cm, lệch " +
           pct(conflict.pct) +
-          ". Kiểm tra khung vật và hai đầu thẻ ở từng ảnh.",
+          (scale.box
+            ? ". Kiểm tra bốn góc mặt hộp và thẻ ở từng ảnh."
+            : ". Kiểm tra khung vật và hai đầu thẻ ở từng ảnh."),
       };
     }
   }
@@ -134,7 +175,24 @@ export function estimate(shots, scale) {
       "Tỉ lệ ảnh trên lệch " +
       pct(crossCheck) +
       ". Kiểm tra viền cả ba ảnh. Chụp từ trên xuống, để mặt trước sát đáy ảnh.";
+    if (scale.fruit || scale.box) return { index: 2, warning };
     return { index: 2, model: { ...base, qualityWarning: warning }, warning };
+  }
+  if (scale.box) {
+    return { model: { ...base, boxMode: true, viewCount: shots.length } };
+  }
+  if (scale.fruit) {
+    return {
+      model: {
+        ...base,
+        fruit: true,
+        rounded: true,
+        profiles: shots
+          .slice(0, 2)
+          .map((shot, i) => fruitProfile(shot, reviews[i].body)),
+        viewCount: shots.length,
+      },
+    };
   }
   const bad = reviews.findIndex((item) => !item.silhouette);
   if (bad >= 0)

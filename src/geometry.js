@@ -172,7 +172,12 @@ export function hull(model) {
           new T.MeshStandardMaterial({ ...props, side: T.DoubleSide }),
         );
   }
-  if (model.rounded && model.silhouettes && profiles?.[0] && profiles[1])
+  if (
+    model.rounded &&
+    (model.fruit || model.silhouettes) &&
+    profiles?.[0] &&
+    profiles[1]
+  )
     return roundSurface(model);
   if (model.silhouettes) return surface(model);
 
