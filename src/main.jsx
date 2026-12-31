@@ -31,7 +31,8 @@ import Viewer from "./Viewer";
 import ScanPhoto from "./Scan";
 import { demo, hull } from "./geometry";
 import { Guide, LiDAR } from "./Guide";
-import { reconstruct, cm } from "./measure";
+import { alignModel } from "./align.js";
+import { cm } from "./measure";
 
 const key = "scansss.history.v1";
 function historyItems() {
@@ -92,8 +93,7 @@ function Verify({ dims }) {
 function App() {
   const [dropped, drop] = useState(null);
   const [modal, show] = useState(""),
-    [mode, setMode] = useState(""),
-    [views, setViews] = useState([]);
+    [mode, setMode] = useState("");
   const [result, setResult] = useState(null),
     [history, setHistory] = useState(historyItems),
     [error, warn] = useState("");
@@ -102,19 +102,15 @@ function App() {
     show("");
     drop(null);
     setMode(which);
-    setViews([]);
+
     setResult(null);
     window.scrollTo(0, 0);
   }
 
-  function finish(photos) {
-    setResult({ ...reconstruct(photos), practice: mode === "practice" });
+  function accept(model) {
+    setResult({ ...model, practice: mode === "practice" });
     setMode("");
-    window.scrollTo(0, 0);
-  }
-  function accept(view) {
-    if (views.length === 2) finish([...views, view]);
-    else setViews([...views, view]);
+    drop(null);
     window.scrollTo(0, 0);
   }
   function update(items) {
@@ -191,34 +187,22 @@ function App() {
       </header>
       {mode ? (
         <ScanPhoto
-          key={views.length}
-          file={!views.length ? dropped : null}
           mode={mode}
+          file={dropped}
           setMode={setMode}
-          views={views}
-          skip={() => {
-            try {
-              finish(views);
-            } catch (e) {
-              warn(e.message);
-            }
-          }}
           accept={accept}
-          back={() => {
-            warn("");
-            views.length ? setViews(views.slice(0, -1)) : start();
-          }}
+          back={() => start()}
         />
       ) : (
         <main className="workspace">
           <Viewer model={result || demo} />
           {!result ? (
-            <article className="home">
+            <article key="home" className="home">
               <h1>Quét vật thể 3D</h1>
 
               <p>
-                Chụp vật từ 3 góc để ước tính kích thước và dựng hình. Chuẩn bị
-                một thẻ nhựa trống cỡ thẻ ATM.
+                Chụp 2 hoặc 3 góc liên tiếp. Để lấy kích thước, dùng thẻ ở ảnh
+                đầu hoặc nhập chiều cao thật của vật.
               </p>
               {native && (
                 <Button onClick={() => native.postMessage("start")}>
@@ -248,7 +232,7 @@ function App() {
               </Button>
               <Button variant="outline" onClick={() => show("import")}>
                 <FileBox />
-                Nhập bản quét LiDAR
+                LiDAR trên iPhone · Nhập tệp
               </Button>
               <div className="learn">
                 <ScanLine />
@@ -256,7 +240,7 @@ function App() {
                   <strong>
                     {native
                       ? "LiDAR sẵn sàng để đo hộp"
-                      : "Web dùng camera, không đọc LiDAR trực tiếp"}
+                      : "Chụp trước, căn khung sau"}
                   </strong>
                   <button onClick={() => start("practice")}>
                     Thử 3 bước với cốc mẫu
@@ -269,7 +253,7 @@ function App() {
               </small>
             </article>
           ) : (
-            <article className="results">
+            <article key="results" className="results">
               <h1>{result.practice ? "Kết quả mẫu" : "Kích thước ước tính"}</h1>
               <div className="stats">
                 {["Dài", "Rộng", "Cao"].map((name, i) => (
@@ -286,13 +270,50 @@ function App() {
                     {result.filename}
                   </p>
                   <p>
-                    Số đo bao trọn dữ liệu theo trục của tệp. Nền, điểm rời hoặc
-                    vật đặt chéo sẽ làm kích thước lớn hơn thực tế. Hãy cắt gọn
-                    và căn trục trước khi xuất.
+                    {result.originalPose
+                      ? result.angle
+                        ? "Đã xoay " +
+                          Math.abs(result.angle).toLocaleString("vi-VN", {
+                            maximumFractionDigits: 2,
+                          }) +
+                          "° để thu gọn khung bao."
+                        : "Khung bao đã thẳng theo trục ngang."
+                      : "Vật đặt chéo? Căn thẳng để đo khung bao sát hơn."}{" "}
+                    Cắt bỏ nền và điểm thừa trong ứng dụng quét trước khi đo.
+                  </p>
+                  <Button onClick={() => setResult(alignModel)}>
+                    {result.originalPose ? "Trả về góc gốc" : "Căn thẳng vật"}
+                  </Button>
+                  <p className="local-file">
+                    Bản quét chỉ được mở trên thiết bị.
                   </p>
                   <Button variant="outline" onClick={() => show("import")}>
                     Chọn lại tệp hoặc đơn vị
                   </Button>
+                </>
+              ) : result.calibration ? (
+                <>
+                  <p>
+                    {result.calibration === "height"
+                      ? "Tỉ lệ được tính từ chiều cao bạn nhập."
+                      : "Tỉ lệ được tính từ mốc chuẩn ở ảnh đầu."}{" "}
+                    Ảnh bên dùng chung chiều cao với ảnh trước.
+                  </p>
+                  {result.crossCheck != null && (
+                    <p className={result.crossCheck > 5 ? "warning" : ""}>
+                      Tỉ lệ dài/rộng ở ảnh trên lệch{" "}
+                      {result.crossCheck.toFixed(1).replace(".", ",")}% so với
+                      hai ảnh đầu. Đây là kiểm tra giữa ảnh, không phải sai số
+                      thực.
+                    </p>
+                  )}
+                  <p>
+                    {result.silhouettes
+                      ? "Dựng từ " +
+                        result.silhouettes.length +
+                        " góc. Phần lõm và bề mặt bị che có thể thiếu."
+                      : "Chỉ hiển thị khung bao theo kích thước. Chưa dựng được bề mặt từ đường viền."}
+                  </p>
                 </>
               ) : result.lidar ? (
                 <p>Khung bao theo 4 điểm đo bằng camera và LiDAR.</p>
@@ -360,7 +381,11 @@ function App() {
       >
         <DialogContent>
           {modal === "help" || modal === "intro" ? (
-            <Guide begin={start} help={modal === "help"} />
+            <Guide
+              begin={start}
+              help={modal === "help"}
+              resume={mode ? () => show("") : null}
+            />
           ) : modal === "import" ? (
             <LiDAR
               onResult={(model) => {
@@ -370,7 +395,7 @@ function App() {
             />
           ) : modal === "verify" && result ? (
             <Verify dims={result.dims} />
-          ) : (
+          ) : modal === "history" ? (
             <>
               <DialogHeader>
                 <DialogTitle>Lịch sử quét</DialogTitle>
@@ -412,7 +437,7 @@ function App() {
               ))}
               {error && <p role="alert">{error}</p>}
             </>
-          )}
+          ) : null}
         </DialogContent>
       </Dialog>
     </>

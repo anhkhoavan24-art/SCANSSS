@@ -1,38 +1,30 @@
 import React, { useRef, useState, useEffect } from "react";
-import {
-  Camera,
-  ImagePlus,
-  RefreshCcw,
-  Check,
-  ChevronLeft,
-} from "lucide-react";
+import { Camera, ImagePlus, Ruler, Check, ChevronLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { angles, directions, Steps } from "./Guide";
-import {
-  analyse,
-  measure,
-  profile,
-  clamp,
-  cm,
-  checkView,
-  sampleMask,
-  assessMask,
-  compare,
-  N,
-} from "./measure";
+import { angles, directions } from "./Guide";
+import { analyse, clamp, N, sampleMask } from "./measure";
+import { recordShot, estimate, reviewPhoto } from "./session";
 
-function decode(source) {
+function decode(source, index) {
   const w = source.videoWidth || source.naturalWidth || source.width,
     h = source.videoHeight || source.naturalHeight || source.height;
   if (!w || !h) throw Error();
   const c = document.createElement("canvas"),
     ctx = c.getContext("2d", { willReadFrequently: true }),
-    ratio = Math.min(1, 1600 / Math.max(w, h));
+    ratio = Math.min(1, 1440 / Math.max(w, h));
   c.width = Math.round(w * ratio);
   c.height = Math.round(h * ratio);
   ctx.drawImage(source, 0, 0, c.width, c.height);
   const pixels = ctx.getImageData(0, 0, c.width, c.height);
-  return { pixels, url: c.toDataURL("image/jpeg", 0.94), ...analyse(pixels) };
+  const url = c.toDataURL("image/jpeg", 0.9);
+  c.width = c.height = 1;
+  return {
+    pixels,
+    url,
+    ...analyse(pixels, 44, index === 0),
+    threshold: 44,
+    edited: {},
+  };
 }
 
 function practice(index) {
@@ -83,112 +75,654 @@ function practice(index) {
           70 + Math.min(j, 2 - j) * 50,
         );
   }
-  ctx.fillStyle = "#406aa9";
-  ctx.beginPath();
-  ctx.roundRect(279, 668, 342, 216, 14);
-  ctx.fill();
-  ctx.fillStyle = "white";
-  ctx.font = "bold 36px sans-serif";
-  ctx.fillText("85,6 mm", 371, 745);
-  return decode(c);
+  if (!index) {
+    ctx.fillStyle = "#406aa9";
+    ctx.beginPath();
+    ctx.roundRect(279, 668, 342, 216, 14);
+    ctx.fill();
+    ctx.fillStyle = "white";
+    ctx.font = "bold 36px sans-serif";
+    ctx.fillText("85,6 mm", 371, 745);
+  }
+  return decode(c, index);
 }
-export default function Scan({
-  file,
-  mode,
-  setMode,
-  views,
-  accept,
-  back,
-  skip,
-}) {
-  const index = views.length,
-    front = views[0];
+
+export default function Scan({ file, mode, setMode, accept, back }) {
   const video = useRef(),
     picker = useRef(),
     native = useRef(),
-    frame = useRef(),
-    drag = useRef();
-  const [photo, setPhoto] = useState(() =>
-    mode === "practice" ? practice(index) : null,
-  );
+    heightField = useRef();
+  const [shots, setShots] = useState([]);
+  const [index, choose] = useState(0),
+    [review, showReview] = useState(false);
+  const [live, ready] = useState(false),
+    [restart, retry] = useState(0),
+    [cameraError, fail] = useState("");
+  const [aspect, aspectRatio] = useState(0.75),
+    [busy, load] = useState(false);
   const [err, error] = useState(""),
-    [live, ready] = useState(false),
-    [busy, loading] = useState(false);
-  const [refSize, setRefSize] = useState(front?.refSize || "85.6"),
-    [custom, setCustom] = useState(front?.custom || "100");
-  const [edited, edit] = useState({}),
-    [target, aim] = useState(null),
-    [threshold, adjust] = useState(44);
-  const [aspect, aspectRatio] = useState(3 / 4);
-  const [active, setActive] = useState(null);
-  const mm = Number(refSize === "custom" ? custom.replace(",", ".") : refSize);
+    [fallback, offer] = useState(null);
+  const [kind, setKind] = useState("85.6"),
+    [knownLength, setLength] = useState(""),
+    [knownHeight, setHeight] = useState("");
+  const locking = useRef(false);
+  const scale = {
+    kind,
+    mm:
+      kind === "height"
+        ? Number(knownHeight.replace(",", ".")) * 10
+        : kind === "custom"
+          ? Number(knownLength.replace(",", "."))
+          : Number(kind),
+  };
+  const title = angles[index],
+    photo = review ? shots[index] : null;
+  const camera = mode === "camera" && !review;
+  const resetMessages = () => {
+    error("");
+    offer(null);
+  };
+  function go(to, inspect) {
+    choose(to);
+    showReview(inspect);
+    resetMessages();
+    window.scrollTo(0, 0);
+  }
   useEffect(() => {
-    if (mode !== "camera" || photo) return;
+    if (!camera) return;
+    const player = video.current;
     let stream,
       closed = false;
     ready(false);
-    error("");
-    async function open() {
+    fail("");
+    const stop = () => stream?.getTracks().forEach((track) => track.stop());
+    async function start() {
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           video: {
             facingMode: { ideal: "environment" },
-            width: { ideal: 2560 },
-            height: { ideal: 1920 },
+            width: { ideal: 1920 },
+            height: { ideal: 1440 },
           },
           audio: false,
         });
         if (closed) {
-          stream.getTracks().forEach((t) => t.stop());
+          stop();
           return;
         }
-        video.current.srcObject = stream;
-        await video.current.play();
-        if (!closed) {
-          aspectRatio(video.current.videoWidth / video.current.videoHeight);
-          ready(true);
-        }
+        player.srcObject = stream;
+        await player.play();
+        if (closed) return;
+        if (player.videoHeight)
+          aspectRatio(player.videoWidth / player.videoHeight);
+        const track = stream.getVideoTracks()[0];
+        track.onmute = () => {
+          if (!closed) {
+            ready(false);
+            fail(
+              "Camera tạm ngừng. Bạn có thể mở lại hoặc chọn ảnh trong thư viện.",
+            );
+          }
+        };
+        track.onunmute = () => {
+          if (!closed) {
+            ready(true);
+            fail("");
+          }
+        };
+        track.onended = () => {
+          if (!closed) {
+            ready(false);
+            fail("Camera đã tạm dừng. Hãy mở lại hoặc chọn ảnh có sẵn.");
+          }
+        };
+        ready(true);
       } catch {
+        stop();
         if (!closed)
-          error(
-            "Không mở được camera. Hãy cấp quyền camera hoặc chọn ảnh có sẵn.",
+          fail(
+            "Chưa mở được camera. Cho phép truy cập camera hoặc bấm “Chụp bằng máy”.",
           );
       }
     }
-    open();
+    function resume() {
+      if (!document.hidden && !closed && stream) {
+        if (!stream.active || stream.getVideoTracks()[0]?.muted)
+          retry((v) => v + 1);
+        else
+          player.play().catch(() => {
+            if (!closed) retry((v) => v + 1);
+          });
+      }
+    }
+    start();
+    document.addEventListener("visibilitychange", resume);
     return () => {
       closed = true;
-      stream?.getTracks().forEach((t) => t.stop());
+      document.removeEventListener("visibilitychange", resume);
+      stop();
+      player.srcObject = null;
     };
-  }, [mode, photo !== null]);
-  useEffect(() => {
-    if (file) read(file);
-  }, [file]);
-  async function read(file) {
-    if (!file || busy) return;
-    loading(true);
-    error("");
-    const url = URL.createObjectURL(file);
+  }, [camera, restart]);
+
+  async function collect(source) {
+    if (locking.current) return;
+    locking.current = true;
+    load(true);
+    resetMessages();
+    let url;
     try {
-      const img = new Image();
-      img.src = url;
-      await img.decode();
-      setPhoto(decode(img));
+      let data;
+      if (source instanceof File) {
+        const img = new Image();
+        url = URL.createObjectURL(source);
+        img.src = url;
+        await img.decode();
+        data = decode(img, index);
+      } else if (source === "demo") data = practice(index);
+      else {
+        if (!source?.videoWidth || source.readyState < 2) throw Error();
+        data = decode(source, index);
+      }
+      const next = recordShot(shots, index, data);
+      setShots(next.shots);
+      if (index < shots.length) go(index, true);
+      else go(next.index, next.review);
     } catch {
-      error("Không đọc được ảnh. Hãy thử tệp JPEG hoặc PNG.");
+      error("Không đọc được ảnh. Hãy chụp lại hoặc chọn ảnh JPEG hay PNG.");
     } finally {
-      URL.revokeObjectURL(url);
-      loading(false);
+      if (url) URL.revokeObjectURL(url);
+      load(false);
+      locking.current = false;
     }
   }
-  function capture() {
+  useEffect(() => {
+    if (file) collect(file);
+  }, [file]);
+  function change(data) {
+    const copy = shots.slice();
+    copy[index] = data;
+    setShots(copy);
+    resetMessages();
+  }
+  function check(count) {
     try {
-      setPhoto(decode(video.current));
-      error("");
-    } catch {
-      error("Chưa nhận được ảnh. Vui lòng chụp lại.");
+      const result = estimate(shots.slice(0, count), scale);
+      if (result.action || result.warning) {
+        choose(result.index);
+        showReview(true);
+        if (result.warning) {
+          offer({ ...result, count });
+          error("");
+        } else {
+          offer(null);
+          error(result.message);
+        }
+        window.scrollTo(0, 0);
+        return;
+      }
+      accept(result.model);
+    } catch (e) {
+      error(e.message);
     }
   }
+
+  const strip = (
+    <div className="thumb-strip" aria-label="Góc chụp">
+      {angles.map((name, i) => (
+        <button
+          key={i}
+          disabled={busy || i > shots.length}
+          aria-current={i === index ? "step" : undefined}
+          onClick={() => go(i, !!shots[i])}
+        >
+          {shots[i] ? <img src={shots[i].url} alt="" /> : <span>{i + 1}</span>}
+          <b>{name}</b>
+        </button>
+      ))}
+    </div>
+  );
+  const captureInput = (e) => {
+    const selected = e.target.files?.[0];
+    e.target.value = "";
+    if (selected) collect(selected);
+  };
+  const shutter =
+    mode === "practice"
+      ? () => collect("demo")
+      : mode === "camera" && live
+        ? () => collect(video.current)
+        : () => picker.current.click();
+  const stepAction =
+    mode === "practice"
+      ? "Dùng ảnh mẫu"
+      : mode === "camera" && live
+        ? "Chụp"
+        : "Chọn ảnh";
+  const correction = React.useMemo(
+    () => (photo ? reviewPhoto(photo, index, scale) : null),
+    [photo, index, kind, scale.mm],
+  );
+  const [target, aim] = useState(null);
+  useEffect(() => {
+    aim(null);
+  }, [index, review]);
+  function next() {
+    if (correction.action === "box" || correction.action === "line") {
+      aim({ type: correction.action });
+      resetMessages();
+      window.scrollTo(0, 0);
+      return;
+    }
+    if (correction.action) {
+      heightField.current?.focus();
+      return;
+    }
+    if (index + 1 < shots.length) {
+      go(index + 1, true);
+      return;
+    }
+    if (shots.length < 2) {
+      go(shots.length, false);
+      return;
+    }
+    check(shots.length);
+  }
+  function previous() {
+    if (target) {
+      aim(null);
+      resetMessages();
+    } else if (!review && shots[index]) go(index, true);
+    else if (index > 0) go(index - 1, true);
+    else if (
+      !shots.length ||
+      window.confirm("Thoát lần quét này? Các ảnh vừa chụp sẽ bị xóa.")
+    )
+      back();
+  }
+  return (
+    <main className="workspace scan guided">
+      <div className="scan-status">
+        <strong>
+          {review ? "Kiểm tra" : index + 1 + "/3"} · {title}
+        </strong>
+        <span>
+          {mode === "practice"
+            ? "Ảnh mẫu"
+            : review
+              ? "Căn vật"
+              : shots.length
+                ? "Đã có " + shots.length + " ảnh"
+                : "Ảnh đầu"}
+        </span>
+      </div>
+      <div
+        className={"capture" + (camera ? " live" : "")}
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          e.preventDefault();
+          if (!review && e.dataTransfer.files[0])
+            collect(e.dataTransfer.files[0]);
+        }}
+      >
+        {review ? (
+          <Editor
+            title={title}
+            key={index}
+            photo={photo}
+            setPhoto={change}
+            showLine={index === 0 && kind !== "height"}
+            target={target}
+            aim={aim}
+            error={error}
+          />
+        ) : camera ? (
+          <>
+            <video
+              autoPlay
+              muted
+              playsInline
+              ref={video}
+              onResize={(e) => {
+                const v = e.target;
+                if (v.videoHeight) aspectRatio(v.videoWidth / v.videoHeight);
+              }}
+            />
+            {live ? (
+              <div
+                className="guide-area"
+                style={{
+                  aspectRatio: aspect,
+                  width: "min(100%, calc(var(--live) * " + aspect + "))",
+                }}
+              >
+                <div className={"guides" + (index ? " single" : "")}>
+                  <div>{title}</div>
+                  {!index && <div>Thẻ nếu có</div>}
+                </div>
+              </div>
+            ) : (
+              <span>
+                {cameraError ? "Camera chưa sẵn sàng" : "Đang mở camera…"}
+              </span>
+            )}
+          </>
+        ) : mode === "practice" ? (
+          <DemoShot index={index} />
+        ) : (
+          <button className="drop" disabled={busy} onClick={shutter}>
+            <ImagePlus />
+            {busy ? "Đang xử lý…" : "Chạm để chọn ảnh " + title.toLowerCase()}
+          </button>
+        )}
+      </div>
+      <article
+        aria-label={(review ? "Kiểm tra" : index + 1 + "/3") + " · " + title}
+      >
+        <Button
+          variant="ghost"
+          className="back"
+          disabled={busy}
+          onClick={previous}
+        >
+          <ChevronLeft />
+          {!target && review && index === 0 ? "Thoát quét" : "Quay lại"}
+        </Button>
+        {!target && strip}
+        {!review ? (
+          <>
+            {shots.length > 0 && index >= shots.length && (
+              <p className="kept" role="status">
+                <Check />
+                Đã giữ ảnh {angles[shots.length - 1].toLowerCase()}.
+              </p>
+            )}
+            <p className="hint">
+              <b>{directions[index]}</b>{" "}
+              {index === 0
+                ? "Đặt thẻ ngang cạnh vật nếu có. Bạn cũng có thể nhập chiều cao sau."
+                : "Góc này không cần thẻ."}
+            </p>
+            {cameraError && camera && <p role="alert">{cameraError}</p>}
+            {(!camera || live) && (
+              <Button disabled={busy} onClick={shutter}>
+                <Camera />
+                {busy ? "Đang xử lý…" : stepAction + " " + title.toLowerCase()}
+              </Button>
+            )}
+            {shots.length >= 2 && (
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => go(0, true)}
+              >
+                Kiểm tra {shots.length} ảnh đã chụp
+              </Button>
+            )}
+            {camera && (
+              <div className="pair">
+                <Button
+                  disabled={busy}
+                  variant="outline"
+                  onClick={() => native.current.click()}
+                >
+                  Chụp bằng máy
+                </Button>
+                <Button
+                  disabled={busy}
+                  variant="outline"
+                  onClick={() => picker.current.click()}
+                >
+                  Chọn từ thư viện
+                </Button>
+              </div>
+            )}
+            {mode !== "practice" && (!camera || cameraError) && (
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setMode("camera");
+                  retry((v) => v + 1);
+                }}
+              >
+                Mở lại camera
+              </Button>
+            )}
+          </>
+        ) : target ? (
+          <>
+            <p role="status" className="tap-note">
+              {target.type === "box"
+                ? target.first
+                  ? "Chạm góc dưới bên phải của khung ôm sát vật."
+                  : "Chạm góc trên bên trái của khung ôm sát vật."
+                : target.first
+                  ? "Chạm đầu kia của cạnh chuẩn."
+                  : "Chạm một đầu cạnh dài của thẻ hoặc thước."}
+            </p>
+            <Button
+              variant="outline"
+              onClick={() => {
+                aim(null);
+                resetMessages();
+              }}
+            >
+              Hủy chọn điểm
+            </Button>
+          </>
+        ) : (
+          <>
+            {index === 0 && (
+              <>
+                <label className="ref">
+                  Cách đo
+                  <select
+                    value={kind}
+                    onChange={(e) => {
+                      setKind(e.target.value);
+                      resetMessages();
+                    }}
+                  >
+                    <option value="85.6">Thẻ 85,6 mm</option>
+                    <option value="height">Biết chiều cao</option>
+                    <option value="210">A4 · 210 mm</option>
+                    <option value="297">A4 · 297 mm</option>
+                    <option value="custom">Thước riêng</option>
+                  </select>
+                </label>
+                {kind === "height" ? (
+                  <label className="ref">
+                    Chiều cao (cm)
+                    <input
+                      ref={heightField}
+                      inputMode="decimal"
+                      value={knownHeight}
+                      placeholder="Ví dụ 12,5"
+                      onChange={(e) => {
+                        setHeight(e.target.value);
+                        resetMessages();
+                      }}
+                    />
+                  </label>
+                ) : kind === "custom" ? (
+                  <label className="ref">
+                    Cạnh chuẩn (mm)
+                    <input
+                      ref={heightField}
+                      inputMode="decimal"
+                      value={knownLength}
+                      onChange={(e) => {
+                        setLength(e.target.value);
+                        resetMessages();
+                      }}
+                    />
+                  </label>
+                ) : null}
+              </>
+            )}
+            <p
+              role="status"
+              className={correction.action ? "issue warning" : "hint"}
+            >
+              {correction.message ||
+                (index === 0 && kind !== "height"
+                  ? "Căn khung cam sát vật. Đường xanh nối hai đầu cạnh chuẩn."
+                  : "Căn khung cam sát vật, kể cả phần nhô ra.")}
+            </p>
+            {correction.warning && !fallback && (
+              <p className="hint">
+                Viền chưa rõ. Bạn vẫn có thể xem khung bao.
+              </p>
+            )}
+            {fallback ? (
+              <>
+                <p className="warning">{fallback.warning}</p>
+                {fallback.count === 3 && (
+                  <Button onClick={() => check(2)}>Dùng 2 ảnh đầu</Button>
+                )}
+                <Button
+                  variant="outline"
+                  onClick={() => accept(fallback.model)}
+                >
+                  Chỉ xem kích thước và khung bao
+                </Button>
+              </>
+            ) : (
+              <Button onClick={next}>
+                {{
+                  box: "Khoanh vật bằng 2 chạm",
+                  line: "Đặt lại thước",
+                  height: "Nhập chiều cao",
+                  length: "Nhập chiều dài",
+                }[correction.action] ||
+                  (index + 1 < shots.length
+                    ? "Tiếp tục · " + angles[index + 1]
+                    : shots.length < 2
+                      ? "Chụp mặt bên phải"
+                      : "Xem kết quả 3D")}
+              </Button>
+            )}
+            {shots.length === 1 && correction.action && (
+              <Button variant="outline" onClick={() => go(1, false)}>
+                Chụp mặt bên trước, chỉnh sau
+              </Button>
+            )}
+            {shots.length === 3 && index === 2 && correction.action && (
+              <Button variant="outline" onClick={() => check(2)}>
+                Dùng 2 ảnh đầu
+              </Button>
+            )}
+            {!index && kind !== "height" && (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setKind("height");
+                  resetMessages();
+                }}
+              >
+                <Ruler />
+                Không có thẻ · Nhập chiều cao
+              </Button>
+            )}
+            <div className="pair">
+              {correction.action !== "box" && (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    aim({ type: "box" });
+                    window.scrollTo(0, 0);
+                    resetMessages();
+                  }}
+                >
+                  Khoanh lại vật
+                </Button>
+              )}
+              {!index && kind !== "height" && correction.action !== "line" && (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    aim({ type: "line" });
+                    window.scrollTo(0, 0);
+                    resetMessages();
+                  }}
+                >
+                  Đặt lại thước
+                </Button>
+              )}
+              <Button variant="outline" onClick={() => go(index, false)}>
+                Chụp lại
+              </Button>
+            </div>
+            <details key={index}>
+              <summary>Chỉnh phần nền thừa</summary>
+              <Background
+                detectCard={index === 0}
+                photo={photo}
+                change={change}
+              />
+            </details>
+          </>
+        )}
+        {err && err !== correction?.message && <p role="alert">{err}</p>}
+        <input
+          hidden
+          type="file"
+          accept="image/*"
+          ref={picker}
+          onChange={captureInput}
+        />
+        <input
+          hidden
+          type="file"
+          accept="image/*"
+          capture="environment"
+          ref={native}
+          onChange={captureInput}
+        />
+      </article>
+    </main>
+  );
+}
+function DemoShot({ index }) {
+  const image = React.useMemo(() => practice(index).url, [index]);
+  return (
+    <img className="example" alt={"Cốc mẫu · " + angles[index]} src={image} />
+  );
+}
+function Background({ photo, change, detectCard }) {
+  const [level, adjust] = useState(photo.threshold);
+  useEffect(() => {
+    if (level === photo.threshold) return;
+    const id = setTimeout(() => {
+      const a = analyse(photo.pixels, level, detectCard);
+      change({
+        ...photo,
+        ...a,
+        threshold: level,
+        ...(photo.edited.box ? { box: photo.box } : {}),
+        ...(photo.edited.line ? { line: photo.line } : {}),
+      });
+    }, 180);
+    return () => clearTimeout(id);
+  }, [level, photo, detectCard]);
+  return (
+    <label className="limit">
+      Tách nền
+      <input
+        type="range"
+        min="12"
+        max="125"
+        value={level}
+        onChange={(e) => adjust(+e.target.value)}
+      />
+    </label>
+  );
+}
+function Editor({ title, photo, setPhoto, showLine, target, aim, error }) {
+  const drag = useRef(),
+    frame = useRef(),
+    [active, setActive] = useState(null);
+  const edited = photo.edited;
   function place(index, x, y) {
     const {
       box: [l, t, r, b],
@@ -209,30 +743,19 @@ export default function Scan({
       next.line = line.slice();
       next.line.splice((index - 4) * 2, 2, clamp(x, 0, w), clamp(y, 0, h));
     }
-    edit((old) => {
-      const moved = (old.moved || 0) | (1 << index);
-      return {
-        ...old,
+    const moved = (edited.moved || 0) | (1 << index);
+    setPhoto({
+      ...next,
+      edited: {
+        ...edited,
         moved,
-        box: old.box || (moved & 5) === 5 || (moved & 10) === 10,
-        line: old.line || (moved & 48) === 48,
-      };
+        box: edited.box || (moved & 5) === 5 || (moved & 10) === 10,
+        line: edited.line || (moved & 48) === 48,
+      },
     });
-    setPhoto(next);
     error("");
   }
 
-  function changeLimit(value) {
-    const a = analyse(photo.pixels, value);
-    adjust(value);
-    error("");
-    setPhoto({
-      ...photo,
-      ...a,
-      ...(edited.box ? { box: photo.box } : {}),
-      ...(edited.line ? { line: photo.line } : {}),
-    });
-  }
   function tap(e) {
     if (!target || e.target.closest("button")) return;
     const f = frame.current.getBoundingClientRect();
@@ -250,28 +773,19 @@ export default function Scan({
       }
       setPhoto({
         ...photo,
+        edited: { ...edited, box: true },
         box: [Math.min(x, a), Math.min(y, b), Math.max(x, a), Math.max(y, b)],
       });
-    } else setPhoto({ ...photo, line: [a, b, x, y] });
-    edit({ ...edited, [target.type]: true });
+    } else
+      setPhoto({
+        ...photo,
+        edited: { ...edited, line: true },
+        line: [a, b, x, y],
+      });
+
     aim(null);
     error("");
   }
-  function finish() {
-    try {
-      if (issue) throw Error(issue);
-      accept({
-        size,
-        refSize,
-        custom,
-        rows: profile(photo.pixels, photo.mask, photo.box),
-        silhouette,
-      });
-    } catch (e) {
-      error(e.message);
-    }
-  }
-  const title = angles[index];
   const { width: w, height: h } = photo?.pixels || {};
   const [l, t, r, b] = photo?.box || [],
     [x1, y1, x2, y2] = photo?.line || [];
@@ -283,19 +797,10 @@ export default function Scan({
     [x1, y1],
     [x2, y2],
   ];
-  let size,
-    issue = "",
-    silhouette,
-    delta;
-  if (photo)
-    try {
-      silhouette = sampleMask(photo.mask, w, h, photo.box);
-      issue = checkView(photo, mm, edited, views) || assessMask(silhouette);
-      size = measure(photo, mm);
-      delta = compare(views, size);
-    } catch (e) {
-      issue = e.message;
-    }
+  const silhouette = React.useMemo(
+    () => sampleMask(photo.mask, w, h, photo.box),
+    [photo.mask, photo.box, w, h],
+  );
   const overlayPath = React.useMemo(() => {
     let path = "";
     if (silhouette)
@@ -311,392 +816,123 @@ export default function Scan({
         }
     return path;
   }, [silhouette]);
-  const clear = () => {
-    edit({});
-    aim(null);
-    adjust(44);
-    setPhoto(mode === "practice" ? practice(index) : null);
-    error("");
-  };
-  const widthLabel = index === 1 ? "Rộng" : "Dài",
-    heightLabel = index === 2 ? "Rộng" : "Cao";
   return (
-    <main className="workspace scan">
-      <div className="scan-status">
-        <strong>
-          {index + 1}/3 · {title}
-        </strong>
-        <span>
-          {mode === "practice"
-            ? "Bài tập mẫu"
-            : photo
-              ? "Kiểm tra ảnh"
-              : "Camera và ảnh"}
-        </span>
-      </div>
-      <div
-        className={"capture" + (mode === "camera" && !photo ? " live" : "")}
-        onDragOver={(e) => e.preventDefault()}
-        onDrop={(e) => {
-          e.preventDefault();
-          if (!photo) read(e.dataTransfer.files[0]);
-        }}
-      >
-        {!photo ? (
-          mode === "camera" ? (
-            <>
-              <video autoPlay muted playsInline ref={video} />
-              {live ? (
-                <>
-                  <div
-                    className="guide-area"
-                    style={{
-                      aspectRatio: aspect,
-                      width: "min(100%, calc(var(--live) * " + aspect + "))",
-                    }}
-                  >
-                    <div className="guides">
-                      <div>{title}</div>
-                      <div>Thẻ ngang</div>
-                    </div>
-                  </div>
-                  <Button
-                    className="shutter"
-                    onClick={capture}
-                    aria-label="Chụp ảnh"
-                  >
-                    <Camera />
-                  </Button>
-                </>
-              ) : (
-                <span>{err ? "Camera chưa sẵn sàng" : "Đang mở camera…"}</span>
-              )}
-            </>
-          ) : (
-            <button className="drop" onClick={() => picker.current.click()}>
-              <ImagePlus />
-              {busy ? "Đang xử lý…" : "Chạm hoặc thả ảnh vào đây"}
-            </button>
-          )
-        ) : (
-          <div
-            ref={frame}
-            onClick={tap}
-            className={"photo" + (target ? " picking" : "")}
+    <div
+      ref={frame}
+      onClick={tap}
+      className={"photo" + (target ? " picking" : "")}
+      style={{
+        aspectRatio: w + "/" + h,
+        width: "min(100%, calc(var(--frame) * " + w / h + "))",
+      }}
+    >
+      <img src={photo.url} draggable="false" alt={title} />
+      <svg viewBox={"0 0 " + w + " " + h}>
+        <path
+          d={overlayPath}
+          transform={
+            "translate(" +
+            l +
+            " " +
+            t +
+            ") scale(" +
+            (r - l) / N +
+            " " +
+            (b - t) / N +
+            ")"
+          }
+          fill="#ff561b"
+          opacity=".35"
+        />
+        <rect x={l} y={t} width={r - l} height={b - t} />
+        {showLine && <line {...{ x1, y1, x2, y2 }} />}
+      </svg>
+      {target?.first && (
+        <i
+          className="chosen"
+          style={{
+            left: (target.first[0] / w) * 100 + "%",
+            top: (target.first[1] / h) * 100 + "%",
+          }}
+        />
+      )}
+      {!target &&
+        marks.slice(0, showLine ? 6 : 4).map(([x, y], i) => (
+          <button
+            key={i}
+            aria-label={
+              [
+                "Góc trên trái",
+                "Góc trên phải",
+                "Góc dưới phải",
+                "Góc dưới trái",
+                "Đầu thước",
+                "Cuối thước",
+              ][i]
+            }
+            className={"handle " + (i >= 4 ? "blue" : "")}
             style={{
-              aspectRatio: w + "/" + h,
-              width: "min(100%, calc(var(--frame) * " + w / h + "))",
+              left: (x / w) * 100 + "%",
+              top: (y / h) * 100 + "%",
             }}
-          >
-            <img src={photo.url} draggable="false" alt={title} />
-            <svg viewBox={"0 0 " + w + " " + h}>
-              <path
-                d={overlayPath}
-                transform={
-                  "translate(" +
-                  l +
-                  " " +
-                  t +
-                  ") scale(" +
-                  (r - l) / N +
-                  " " +
-                  (b - t) / N +
-                  ")"
-                }
-                fill="#ff561b"
-                opacity=".35"
-              />
-              <rect x={l} y={t} width={r - l} height={b - t} />
-              <line {...{ x1, y1, x2, y2 }} />
-            </svg>
-            {target?.first && (
-              <i
-                className="chosen"
-                style={{
-                  left: (target.first[0] / w) * 100 + "%",
-                  top: (target.first[1] / h) * 100 + "%",
-                }}
-              />
-            )}
-            {!target &&
-              marks.map(([x, y], i) => (
-                <button
-                  key={i}
-                  aria-label={
-                    [
-                      "Góc trên trái",
-                      "Góc trên phải",
-                      "Góc dưới phải",
-                      "Góc dưới trái",
-                      "Đầu thước",
-                      "Cuối thước",
-                    ][i]
-                  }
-                  className={"handle " + (i >= 4 ? "blue" : "")}
-                  style={{
-                    left: (x / w) * 100 + "%",
-                    top: (y / h) * 100 + "%",
-                  }}
-                  onPointerDown={(e) => {
-                    e.currentTarget.setPointerCapture(e.pointerId);
-                    drag.current = [e.clientX, e.clientY, x, y, i];
-                    setActive(i);
-                  }}
-                  onPointerMove={(e) => {
-                    if (drag.current?.[4] !== i) return;
-                    const [a, b, c, d] = drag.current,
-                      f = frame.current.getBoundingClientRect();
-                    place(
-                      i,
-                      c + ((e.clientX - a) * w) / f.width,
-                      d + ((e.clientY - b) * h) / f.height,
-                    );
-                  }}
-                  onLostPointerCapture={() => {
-                    drag.current = null;
-                    setActive(null);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key.startsWith("Arrow")) {
-                      e.preventDefault();
-                      place(
-                        i,
-                        x +
-                          (e.key === "ArrowLeft"
-                            ? -1
-                            : e.key === "ArrowRight"
-                              ? 1
-                              : 0),
-                        y +
-                          (e.key === "ArrowUp"
-                            ? -1
-                            : e.key === "ArrowDown"
-                              ? 1
-                              : 0),
-                      );
-                    }
-                  }}
-                />
-              ))}
-            {active != null && (
-              <div
-                className="loupe"
-                style={{
-                  left: clamp((marks[active][0] / w) * 100, 15, 85) + "%",
-                  top: (marks[active][1] / h) * 100 + "%",
-                  transform:
-                    "translate(-50%," +
-                    (marks[active][1] / h < 0.3 ? "32px" : "-125px") +
-                    ")",
-                  backgroundImage: "url(" + photo.url + ")",
-                  backgroundSize: w * 1.5 + "px " + h * 1.5 + "px",
-                  backgroundPosition:
-                    44 -
-                    marks[active][0] * 1.5 +
-                    "px " +
-                    (44 - marks[active][1] * 1.5) +
-                    "px",
-                }}
-              />
-            )}
-          </div>
-        )}
-      </div>
-      <article aria-label={index + 1 + "/3 · " + title}>
-        <Button variant="ghost" className="back" onClick={back}>
-          <ChevronLeft />
-          Quay lại
-        </Button>
-
-        {photo ? (
-          <>
-            {target ? (
-              <>
-                <p role="status">
-                  {target.type === "box"
-                    ? target.first
-                      ? "Chạm góc dưới phải của khung bao vật."
-                      : "Chạm góc trên trái của khung bao vật."
-                    : target.first
-                      ? "Chạm đầu còn lại của cạnh chuẩn."
-                      : "Chạm một đầu cạnh dài của thẻ hoặc thước."}
-                </p>
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    aim(null);
-                    error("");
-                  }}
-                >
-                  Hủy chọn điểm
-                </Button>
-              </>
-            ) : (
-              <>
-                <p className="hint">
-                  Kiểm tra <b className="orange">vùng cam</b> phủ vừa vật,{" "}
-                  <b className="blue">đường xanh</b> nối hai mép thẻ. Kéo chấm
-                  để chỉnh.
-                </p>
-                {issue ? (
-                  <p className="issue" role="alert">
-                    {issue}
-                  </p>
-                ) : (
-                  size && (
-                    <div className="reading">
-                      <strong>
-                        {widthLabel} {cm(size[0])} · {heightLabel} {cm(size[1])}
-                      </strong>
-                      {delta && (
-                        <small>
-                          {delta.label} lệch{" "}
-                          {delta.pct.toFixed(1).replace(".", ",")}% giữa hai ảnh
-                        </small>
-                      )}
-                    </div>
-                  )
-                )}
-                {!issue && (
-                  <Button onClick={finish}>
-                    <Check />
-                    {
-                      [
-                        "Tiếp tục chụp bên phải",
-                        "Thêm góc từ trên",
-                        "Xem mô hình 3D",
-                      ][index]
-                    }
-                  </Button>
-                )}
-                <div className="pair">
-                  <Button
-                    variant="outline"
-                    onClick={() => aim({ type: "box" })}
-                  >
-                    Khoanh lại vật
-                  </Button>
-                  <Button
-                    variant="outline"
-                    onClick={() => aim({ type: "line" })}
-                  >
-                    Đặt lại thước
-                  </Button>
-                </div>
-                <details open={(!!issue && !photo.found) || undefined}>
-                  <summary>
-                    Chỉnh nền và thước ·{" "}
-                    {Number.isFinite(mm) ? mm.toLocaleString("vi-VN") : "?"} mm
-                  </summary>
-                  <label className="limit">
-                    Tách nền
-                    <input
-                      type="range"
-                      min="12"
-                      max="125"
-                      value={threshold}
-                      onChange={(e) => changeLimit(+e.target.value)}
-                    />
-                  </label>
-                  <p className="hint">
-                    Kéo sang phải để bớt nền thừa, sang trái để lấy lại phần bị
-                    mất.
-                  </p>
-                  <label className="ref">
-                    Cạnh chuẩn
-                    <select
-                      value={refSize}
-                      onChange={(e) => setRefSize(e.target.value)}
-                    >
-                      <option value="85.6">Thẻ nhựa · 85,6 mm</option>
-                      <option value="210">A4 · 210 mm</option>
-                      <option value="297">A4 · 297 mm</option>
-                      <option value="custom">Tự nhập (mm)</option>
-                    </select>
-                  </label>
-                  {refSize === "custom" && (
-                    <label className="ref">
-                      Độ dài (mm)
-                      <input
-                        inputMode="decimal"
-                        value={custom}
-                        onChange={(e) => setCustom(e.target.value)}
-                      />
-                    </label>
-                  )}
-                </details>
-                <Button variant="ghost" onClick={clear}>
-                  <RefreshCcw />
-                  {mode === "practice"
-                    ? "Đặt lại"
-                    : mode === "camera"
-                      ? "Chụp lại"
-                      : "Chọn lại ảnh"}
-                </Button>
-              </>
-            )}
-          </>
-        ) : (
-          <>
-            <Steps index={index} />
-            <p>
-              <b>{directions[index]}</b>
-            </p>
-            <p className="hint">
-              {index === 2
-                ? "Kê thẻ bên cạnh vật ở nửa chiều cao của vật, mặt thẻ hướng lên trên."
-                : "Dựng thẻ ngang cạnh vật, mặt thẻ hướng về camera. Giữ thẻ và tâm vật cách máy như nhau, chừa khoảng trống giữa hai bên."}
-            </p>
-            {mode === "camera" && err && (
-              <Button onClick={() => native.current.click()}>
-                <Camera />
-                Dùng camera của máy
-              </Button>
-            )}
-            <Button
-              disabled={busy}
-              variant={mode === "camera" ? "outline" : "default"}
-              onClick={() => picker.current.click()}
-            >
-              <ImagePlus />
-              Chọn ảnh {title.toLowerCase()}
-            </Button>
-            {mode !== "camera" && (
-              <Button variant="outline" onClick={() => setMode("camera")}>
-                <Camera />
-                Mở camera
-              </Button>
-            )}
-          </>
-        )}
-        {err && <p role="alert">{err}</p>}
-        {index === 2 && !target && (
-          <Button variant="ghost" onClick={skip}>
-            Dùng 2 ảnh đã có
-          </Button>
-        )}
-        <input
-          hidden
-          type="file"
-          accept="image/*"
-          ref={picker}
-          onChange={(e) => {
-            read(e.target.files?.[0]);
-            e.target.value = "";
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              drag.current = [e.clientX, e.clientY, x, y, i];
+              setActive(i);
+            }}
+            onPointerMove={(e) => {
+              if (drag.current?.[4] !== i) return;
+              const [a, b, c, d] = drag.current,
+                f = frame.current.getBoundingClientRect();
+              place(
+                i,
+                c + ((e.clientX - a) * w) / f.width,
+                d + ((e.clientY - b) * h) / f.height,
+              );
+            }}
+            onLostPointerCapture={() => {
+              drag.current = null;
+              setActive(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key.startsWith("Arrow")) {
+                e.preventDefault();
+                place(
+                  i,
+                  x +
+                    (e.key === "ArrowLeft"
+                      ? -1
+                      : e.key === "ArrowRight"
+                        ? 1
+                        : 0),
+                  y +
+                    (e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0),
+                );
+              }
+            }}
+          />
+        ))}
+      {active != null && (
+        <div
+          className="loupe"
+          style={{
+            left: clamp((marks[active][0] / w) * 100, 15, 85) + "%",
+            top: (marks[active][1] / h) * 100 + "%",
+            transform:
+              "translate(-50%," +
+              (marks[active][1] / h < 0.3 ? "32px" : "-125px") +
+              ")",
+            backgroundImage: "url(" + photo.url + ")",
+            backgroundSize: w * 1.5 + "px " + h * 1.5 + "px",
+            backgroundPosition:
+              44 -
+              marks[active][0] * 1.5 +
+              "px " +
+              (44 - marks[active][1] * 1.5) +
+              "px",
           }}
         />
-        <input
-          hidden
-          type="file"
-          accept="image/*"
-          capture="environment"
-          ref={native}
-          onChange={(e) => {
-            read(e.target.files?.[0]);
-            e.target.value = "";
-          }}
-        />
-      </article>
-    </main>
+      )}
+    </div>
   );
 }

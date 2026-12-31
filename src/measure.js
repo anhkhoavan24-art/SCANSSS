@@ -29,7 +29,11 @@ export function combine(front, side) {
 }
 
 // Sample the perimeter to learn the backdrop, then label connected foreground regions.
-export function analyse({ data, width: w, height: h }, threshold = 44) {
+export function analyse(
+  { data, width: w, height: h },
+  threshold = 44,
+  detectCard = true,
+) {
   const corners = Array.from({ length: 4 }, () => [[], [], []]);
   const sample = [[], [], []],
     n = w * h;
@@ -130,9 +134,11 @@ export function analyse({ data, width: w, height: h }, threshold = 44) {
         p.fill > 0.55 &&
         parts.some((a) => a.count > n * 0.01 && separated(a, p)),
     );
-  const ref = cardCandidates.sort(
-    (a, b) => Math.abs(a.ratio - 1.586) - Math.abs(b.ratio - 1.586),
-  )[0];
+  const ref =
+    detectCard &&
+    cardCandidates.sort(
+      (a, b) => Math.abs(a.ratio - 1.586) - Math.abs(b.ratio - 1.586),
+    )[0];
   const obj = parts.find((p) => p !== ref && (!ref || separated(p, ref)));
   // A card alone must never serve as both reference and target.
   const objectFound = !!obj && obj.r - obj.l >= 24 && obj.b - obj.t >= 24;

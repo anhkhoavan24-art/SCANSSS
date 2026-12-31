@@ -2,19 +2,26 @@
 
 Bản web độc lập dành cho điện thoại. React, Three.js, Vite, shadcn/ui. Giao diện và xử lý ảnh chạy trên thiết bị, không gọi dịch vụ phân tích từ xa. Có mã ứng dụng iOS thử nghiệm trong thư mục ios.
 
-## Quét vật có hình dạng phức tạp
+## Quét bằng camera
 
-1. Trên màn hình chính chọn **Thử 3 bước với cốc mẫu** để thực hành trên ảnh mô phỏng. Sau đó chọn **Quét bằng camera** hoặc **Chọn ảnh có sẵn**.
-2. Dùng nền trơn tương phản. Đặt thẻ trống ID-1 (85,6 × 54 mm) nằm ngang trong ảnh, có thể đặt cạnh vật. Mặt thẻ hướng về máy, ở ngang tâm vật và không chạm vào vật. Chụp chính diện bằng camera 1×, tránh bóng đổ, ảnh bị nghiêng và ống kính siêu rộng. Tránh dùng thẻ có thông tin cá nhân.
-3. Mặt trước, từ bên phải, từ trên là ba hướng trực giao. Khi nhìn từ trên, cạnh trước của vật hướng về đáy ảnh. Kê thẻ lên ngang giữa chiều cao vật. Nếu chỉ cần hai ảnh, có thể bỏ qua ảnh thứ ba, độ chi tiết sẽ giảm.
-4. Vùng cam phải phủ vật, lỗ hở sẽ để trống. Kéo chấm để chỉnh, hoặc bấm **Khoanh lại vật** để chọn hai góc đối diện. Dùng **Đặt lại thước** để chạm hai đầu cạnh chuẩn. Mở **Chỉnh nền và thước** nếu dùng A4, nhập chiều dài khác hoặc điều chỉnh ngưỡng tách nền.
-5. Mỗi ảnh được hiệu chuẩn theo độ dài thực chia cho chiều dài trên ảnh. Các cạnh được đối chiếu giữa các góc chụp. Độ lệch giữa hai lần đo bằng hiệu tuyệt đối chia cho trung bình. Nếu lệch quá 5%, ứng dụng yêu cầu kiểm tra lại. Sai số cùng chiều vẫn có thể xảy ra ở cả ba ảnh.
-6. Ứng dụng dùng thị giác máy tính cổ điển để tách nền. Lấy giao của các vùng vật thể chiếu từ nhiều hướng trên lưới 60 × 60 × 60, tạo lưới tam giác bằng Marching Cubes và lấy mẫu màu từ ảnh. Lỗ thấy xuyên qua một góc có thể được giữ lại. Hõm như lòng cốc, mặt khuất, vật bóng, trong suốt, chi tiết nhỏ hoặc rời nhau vẫn khó tái tạo. Mô hình chỉ là ước tính.
-7. Lưu bản đo ảnh vào trình duyệt, hoặc xuất STL theo mm. Chỉ lưu số đo, vùng vật và mẫu màu, không lưu ảnh gốc. Lịch sử cũ vẫn dùng phương pháp dựng từ hai dãy đường biên cũ.
+1. Chọn **Quét bằng camera** rồi **Mở camera**. Có thể thử với cốc mẫu trước. Nếu trình duyệt không cấp quyền, dùng **Chụp bằng máy** hoặc **Chọn từ thư viện**.
+2. Dùng nền trơn tương phản, chừa khoảng trống quanh vật và tránh bóng đổ. Giữ máy 1× ngang tâm vật. Chỉ cần mốc chuẩn ở ảnh đầu. Dựng thẻ trống ID-1 (85,6 × 54 mm) nằm ngang cạnh vật, mặt thẻ song song với màn hình, cùng khoảng cách đến máy với tâm vật. Không dùng thẻ có thông tin riêng tư. Có thể thay thẻ bằng thước hoặc dùng chiều cao thật.
+3. Chụp chính diện. Máy giữ ảnh và tự chuyển sang bên phải dù chưa tách được nền hoặc chưa tìm được thẻ. Đi sang phải 90° và chụp, giữ nguyên tư thế vật. Chọn **Kiểm tra 2 ảnh đã chụp** hoặc thêm ảnh nhìn thẳng từ trên, mặt trước của vật ở phía dưới ảnh.
+4. Ở bước kiểm tra, chạm từng ảnh thu nhỏ để chỉnh hoặc chụp lại riêng góc đó. Vùng màu cam phải phủ vật. Kéo chấm hoặc chạm **Khoanh lại vật** rồi chọn hai góc đối diện sát vật, kể cả phần nhô ra. Điều chỉnh ngưỡng ở **Chỉnh phần nền thừa**. Trong ảnh đầu, nếu đường xanh sai, chọn **Đặt lại thước** rồi chạm hai đầu cạnh chuẩn, hoặc chọn **Không có thẻ · Nhập chiều cao** và nhập số đo theo cm.
+5. Tỉ lệ của ảnh trước lấy từ cạnh mốc hoặc chiều cao thật. Ảnh bên sử dụng cùng chiều cao thật để suy ra chiều rộng, có thể chụp ở khoảng cách khác. Ảnh trên được dùng để tạo hình và kiểm tra tỉ lệ dài/rộng. Mức chênh lệch được tính bằng hiệu tuyệt đối chia trung bình hai tỉ lệ. Nếu chênh trên 10%, hãy kiểm tra hướng chụp hoặc chỉ dùng hai ảnh đầu. Phép kiểm tra này không cho biết sai số tuyệt đối của vật.
+6. Mô hình lấy giao các vùng vật thể chiếu lên lưới 60 × 60 × 60, tạo mặt tam giác bằng Marching Cubes và lấy mẫu màu từ ảnh. Lỗ nhìn xuyên qua từ một hướng có thể được giữ lại. Các hõm, phần bị che, vật trong suốt, chi tiết nhỏ hoặc rời nhau vẫn khó tái tạo. Nếu các đường viền không đủ rõ, có thể xem riêng số đo và khung bao.
+7. Lưu bản đo ảnh vào trình duyệt hoặc xuất STL theo mm. Lịch sử chỉ lưu số đo, vùng vật và mẫu màu. Ảnh gốc không được lưu trong lịch sử.
 
-## Nhập dữ liệu LiDAR
+## Dùng LiDAR trên iPhone và Windows
 
-Chọn **Nhập bản quét LiDAR** trên web. Nhập PLY (lưới hoặc đám mây điểm) hoặc STL từ ứng dụng quét 3D, tối đa 25 MB. Xác nhận đơn vị và trục đứng của tệp. Ứng dụng đo khung bao theo các trục của tệp. Hãy loại nền, căn thẳng vật và bỏ các điểm thừa trong ứng dụng nguồn. Tệp lớn có thể vượt giới hạn bộ nhớ của điện thoại. Mô hình nhập được đọc cục bộ, không đưa vào lịch sử. Đám mây điểm chưa có mặt tam giác nên không hỗ trợ xuất STL.
+iPhone 14 Pro Max có LiDAR. Safari trên iPhone chưa cung cấp luồng độ sâu trực tiếp cho trang web. Có thể thực hiện toàn bộ các bước sau trên điện thoại mà không cần máy Mac.
+
+1. Quét bằng chế độ LiDAR trong ứng dụng iOS, chẳng hạn [3D Scanner App](https://apps.apple.com/vn/app/3d-scanner-app/id1419913995). Đi chậm quanh vật, quét các mặt khuất và cắt bỏ nền, mặt bàn, điểm rời. Kiểm tra các điều khoản và phí xuất tệp trong ứng dụng.
+2. Xuất GLB 2.0 không nén, tối đa 25 MB, dùng **Chia sẻ → Lưu vào Tệp**. Nếu muốn mở trên Windows, chuyển tệp đó sang máy.
+3. Trong SCANSSS, chọn **LiDAR trên iPhone · Nhập tệp → Chọn tệp 3D**. GLB dùng mét và trục đứng Y theo chuẩn glTF. Chỉ đọc lưới tam giác tĩnh có dữ liệu nhúng, bỏ qua ảnh bề mặt. Với STL hoặc PLY cần xác nhận đơn vị và trục đứng lúc xuất.
+4. Chọn **Xem mô hình và số đo**. Nếu vật nằm chéo, **Căn thẳng vật** tìm góc xoay quanh trục đứng để thu nhỏ diện tích đáy khung bao, rồi đo lại toàn bộ các điểm. Nút **Trả về góc gốc** hoàn tác. Căn thẳng không loại bỏ nền hoặc sửa vật bị nghiêng khỏi mặt phẳng ngang.
+
+Tệp được đọc cục bộ và không lưu vào lịch sử. Tệp lớn có thể vượt giới hạn bộ nhớ của điện thoại. Đám mây điểm PLY chưa có mặt tam giác nên không hỗ trợ xuất STL.
 
 ## Đánh giá sai số
 
@@ -34,7 +41,7 @@ npm run build
 
 Bản tĩnh trong dist có thể đặt trên máy chủ HTTPS. Camera yêu cầu ngữ cảnh bảo mật và người dùng cấp quyền. HTTP qua IP mạng nội bộ có thể bị chặn. Cho phép chọn ảnh nếu không mở được camera.
 
-## iPhone có LiDAR
+## Dự án iOS thử nghiệm cho nhà phát triển
 
 Safari sử dụng ảnh và tệp đã quét. Mã iOS riêng sử dụng [ARKit sceneDepth](https://developer.apple.com/documentation/arkit/arframe/scenedepth) và ảnh camera cùng khung thời gian. Chỉ hiện nút LiDAR khi ARWorldTrackingConfiguration hỗ trợ. Phù hợp cho hộp có ba cạnh kề vuông góc cùng nhìn thấy được. Chạm một góc chung và ba đầu cạnh. Ứng dụng lọc độ tin cậy, lấy trung vị lân cận, chiếu ngược bằng ma trận nội tại camera, đo khoảng cách 3D rồi chuyển kích thước về giao diện web dưới dạng khung bao. Đây là phép đo bốn điểm, chưa dựng lưới toàn bộ bề mặt từ LiDAR.
 

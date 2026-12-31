@@ -994,3 +994,157 @@ select {
     font-size: 0.87rem;
   }
 }
+.thumb-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.thumb-strip button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 49px;
+  border-radius: 12px;
+  border: 1px solid #dbdcd8;
+  background: white;
+  padding: 4px;
+  font-size: 0.87rem;
+  color: #474844;
+}
+.thumb-strip [aria-current] {
+  background: #fff3ec;
+  color: #a5350a;
+  border-color: #ed5c21;
+}
+.thumb-strip span,
+.thumb-strip img {
+  width: 28px;
+  height: 34px;
+  object-fit: cover;
+  display: grid;
+  place-content: center;
+  border-radius: 6px;
+}
+.thumb-strip span {
+  background: #f1f2ee;
+  border-radius: 50%;
+  height: 26px;
+  width: 26px;
+  font-weight: 750;
+}
+.thumb-strip [aria-current] span {
+  background: #d03b06;
+  color: white;
+}
+.thumb-strip :disabled {
+  opacity: 0.65;
+}
+.kept {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #226742;
+  font-weight: 650;
+  font-size: 1rem;
+}
+.example {
+  height: 100%;
+  max-width: 100%;
+  object-fit: contain;
+  border-radius: 14px;
+}
+.guides.single div {
+  height: 100%;
+}
+.guides.single {
+  inset: 7% 9%;
+}
+.guided .ref {
+  margin: 0;
+}
+.guided .pair button {
+  white-space: normal;
+  line-height: 1.15;
+}
+.guided [role="alert"] {
+  overflow-wrap: anywhere;
+}
+.guided input {
+  font-size: 16px;
+}
+.guided .ref input {
+  max-width: 52%;
+}
+.guided .live {
+  border: none;
+}
+.guided article .bg-primary {
+  min-height: 52px;
+}
+.guided .capture.live video {
+  object-fit: contain;
+}
+@media (max-width: 899px) {
+  .guided .capture {
+    height: clamp(220px, 39svh, 430px);
+    --frame: calc(clamp(220px, 39svh, 430px) - 48px);
+    --live: clamp(220px, 39svh, 430px);
+  }
+  .guided article {
+    margin-top: 4px;
+  }
+  .guided .capture.live {
+    height: clamp(240px, 45svh, 490px);
+    --live: clamp(240px, 45svh, 490px);
+  }
+  .guided .thumb-strip button {
+    font-size: 0.83rem;
+  }
+  .guided .hint,
+  .guided .issue {
+    font-size: 0.95rem;
+  }
+}
+@media (max-width: 365px) {
+  .guided .thumb-strip span,
+  .guided .thumb-strip img {
+    width: 20px;
+    height: 24px;
+  }
+  .guided .thumb-strip button {
+    font-size: 0.8rem;
+    gap: 3px;
+  }
+}
+
+.lidar-steps a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 6px;
+  color: #1456ac;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-weight: 650;
+}
+.results p {
+  overflow-wrap: anywhere;
+}
+[data-slot="dialog-content"] > .truncate {
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.guided .thumb-strip button[aria-current] b {
+  color: #a5350a;
+}
+.guided .capture.live > span {
+  z-index: 1;
+  color: white;
+}
+.guided article > [data-slot="button"] {
+  white-space: normal;
+  line-height: 1.18;
+}

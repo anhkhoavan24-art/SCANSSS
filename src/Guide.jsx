@@ -1,5 +1,11 @@
 import React, { useState, useRef } from "react";
-import { Camera, FileBox, ImagePlus, ScanLine } from "lucide-react";
+import {
+  Camera,
+  FileBox,
+  ImagePlus,
+  ScanLine,
+  ExternalLink,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DialogHeader,
@@ -9,9 +15,9 @@ import {
 
 export const angles = ["Mặt trước", "Bên phải", "Từ trên"];
 export const directions = [
-  "Đặt quai hoặc phần nhô ra sang phải. Giữ máy ngang tâm vật, chụp thẳng vào mặt trước.",
-  "Đi sang bên phải vật 90°. Giữ máy ngang tâm vật. Phần bên phải lúc nãy phải hướng về bạn.",
-  "Đưa máy lên trên, nhìn thẳng xuống. Quay ảnh sao cho mặt trước của vật ở phía dưới, quai ở bên phải.",
+  "Hướng phần nhô ra sang phải nếu có. Giữ máy ngang tâm vật, chụp thẳng vào mặt trước.",
+  "Đi sang bên phải vật 90°. Giữ máy ngang tâm vật. Giữ nguyên vị trí vật.",
+  "Đưa máy lên trên, nhìn thẳng xuống. Quay ảnh sao cho mặt trước của vật ở phía dưới ảnh.",
 ];
 export function Steps({ index = -1 }) {
   return (
@@ -80,8 +86,19 @@ export function Steps({ index = -1 }) {
                 )}
               </>
             )}
-            <rect x="40" y="70" width="28" height="17" rx="2" fill="#215bbc" />
-            <path d="M40 77h28" stroke="#97c1ff" strokeWidth="2" />
+            {i === 0 && (
+              <>
+                <rect
+                  x="40"
+                  y="70"
+                  width="28"
+                  height="17"
+                  rx="2"
+                  fill="#215bbc"
+                />
+                <path d="M40 77h28" stroke="#97c1ff" strokeWidth="2" />
+              </>
+            )}
           </svg>
           <span>
             {i + 1}. {name}
@@ -92,14 +109,14 @@ export function Steps({ index = -1 }) {
   );
 }
 
-export function Guide({ begin, help }) {
+export function Guide({ begin, help, resume }) {
   return (
     <>
       <DialogHeader>
         <DialogTitle>Chụp 3 góc của vật</DialogTitle>
         <DialogDescription>
-          Chụp mặt trước, bên phải rồi từ trên xuống. Ảnh thứ ba giúp tách các
-          phần nhô ra.
+          Chụp xong, màn hình tự hiện góc tiếp theo. Bạn có thể dừng ở 2 ảnh
+          hoặc thêm góc trên để thấy phần nhô ra.
         </DialogDescription>
       </DialogHeader>
       <Steps />
@@ -109,28 +126,34 @@ export function Guide({ begin, help }) {
           tránh bóng đổ. Giữ máy ở 1×, không chụp chéo.
         </p>
         <p>
-          <b>Đặt một thẻ trống 85,6 × 54 mm</b> cạnh vật hoặc bên dưới như hình.
-          Giữ mặt thẻ hướng về máy, ngang với tâm vật. Để hở một khoảng giữa vật
-          và thẻ.
+          <b>Chỉ cần thẻ ở ảnh đầu.</b> Dựng ngang thẻ trống cỡ thẻ ATM cạnh
+          vật, cùng khoảng cách đến máy với tâm vật. Không có thẻ? Sau khi chụp,
+          nhập chiều cao thật của vật theo cm.
         </p>
         <p>
-          <b>Kiểm tra phần tô cam.</b> Phần cam chỉ phủ vật. Lỗ ở quai phải để
-          trống. Đường xanh phải nối đúng hai mép thẻ.
+          <b>Chụp xong mới căn khung.</b> Chạm ảnh thu nhỏ để chỉnh. Nếu nhận
+          sai, chạm hai góc đối diện quanh vật.
         </p>
       </div>
-      <Button onClick={() => begin("camera")}>
-        <Camera />
-        Mở camera
-      </Button>
-      <Button variant="outline" onClick={() => begin("practice")}>
-        <ScanLine />
-        Thử với cốc mẫu
-      </Button>
-      {help && (
-        <Button variant="ghost" onClick={() => begin("upload")}>
-          <ImagePlus />
-          Chọn ảnh có sẵn
-        </Button>
+      {resume ? (
+        <Button onClick={resume}>Tiếp tục lần quét</Button>
+      ) : (
+        <>
+          <Button onClick={() => begin("camera")}>
+            <Camera />
+            Mở camera
+          </Button>
+          <Button variant="outline" onClick={() => begin("practice")}>
+            <ScanLine />
+            Thử với cốc mẫu
+          </Button>
+          {help && (
+            <Button variant="ghost" onClick={() => begin("upload")}>
+              <ImagePlus />
+              Chọn ảnh có sẵn
+            </Button>
+          )}
+        </>
       )}
     </>
   );
@@ -143,21 +166,19 @@ export function LiDAR({ onResult }) {
     [error, warn] = useState(""),
     [busy, load] = useState(false);
   const ref = useRef();
+  const glb = /\.glb$/i.test(file?.name);
   async function read() {
     warn("");
     load(true);
     try {
-      if (file.size > 25 * 1024 * 1024)
-        throw Error("Hãy giảm tệp xuống dưới 25 MB.");
-      const { parseScan, fileModel } = await import("./import.js");
-      const scan = parseScan(await file.arrayBuffer(), file.name);
-      onResult(fileModel(scan, Number(units), axis === "z"));
-      scan.geometry.dispose();
+      const { readModel } = await import("./import.js");
+      const model = await readModel(file, Number(units), axis === "z");
+      if (ref.current) onResult(model);
     } catch (e) {
       warn(
         e.message?.match(/^(Tệp|Hãy|Không|Dữ|Các)/)
           ? e.message
-          : "Không mở được mô hình. Hãy xuất lại dưới dạng PLY hoặc STL.",
+          : "Không mở được mô hình. Hãy xuất lại dưới dạng GLB hoặc STL.",
       );
     } finally {
       load(false);
@@ -168,34 +189,66 @@ export function LiDAR({ onResult }) {
       <DialogHeader>
         <DialogTitle>Nhập bản quét LiDAR</DialogTitle>
         <DialogDescription>
-          Safari không cung cấp dữ liệu LiDAR trực tiếp cho trang này. Nút
-          camera chỉ dùng ảnh.
+          LiDAR hoạt động trong ứng dụng iPhone. Safari chỉ mở bản quét đã lưu.
+          Bạn có thể làm cả ba bước trên điện thoại.
         </DialogDescription>
       </DialogHeader>
-      <ol>
-        <li>
-          <strong>Quét bằng ứng dụng LiDAR trên iPhone</strong>
-          <p>
-            Đi quanh vật, quét cả các mặt khuất rồi cắt bỏ nền, bàn và các điểm
-            rời.
-          </p>
-        </li>
-        <li>
-          <strong>Xuất PLY hoặc STL vào Tệp</strong>
-          <p>Ghi lại đơn vị và trục đứng khi xuất. Giới hạn 25 MB.</p>
-        </li>
-      </ol>
+      {!file && (
+        <ol className="lidar-steps">
+          <li>
+            <strong>Quét bằng LiDAR trên iPhone</strong>
+            <p>
+              Chọn chế độ LiDAR trong ứng dụng, đi chậm quanh vật rồi cắt bỏ mặt
+              bàn và nền.
+            </p>
+            <a
+              href="https://apps.apple.com/vn/app/3d-scanner-app/id1419913995"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              3D Scanner App trên App Store <ExternalLink size={16} />
+            </a>
+          </li>
+          <li>
+            <strong>Xuất GLB và lưu vào Tệp</strong>
+            <p>
+              Chọn Chia sẻ → Lưu vào Tệp. Một số tuỳ chọn xuất có thể mất phí.
+            </p>
+          </li>
+          <li>
+            <strong>Quay lại đây và chọn tệp</strong>
+            <p>
+              GLB tự nhận đơn vị. Với PLY hoặc STL, chọn đúng đơn vị và trục
+              đứng. Tối đa 25 MB.
+            </p>
+          </li>
+        </ol>
+      )}
       <input
         ref={ref}
         type="file"
         hidden
-        accept=".ply,.stl"
+        disabled={busy}
         onChange={(e) => {
-          setFile(e.target.files?.[0]);
+          const selected = e.target.files?.[0];
+          e.target.value = "";
+          if (!selected) return;
+          if (!/\.(ply|stl|glb)$/i.test(selected.name)) {
+            warn("Hãy chọn tệp .glb, .ply hoặc .stl.");
+            return;
+          }
+          if (selected.size > 25 * 1024 * 1024) {
+            warn("Tệp quá lớn. Hãy giảm mật độ và xuất lại dưới 25 MB.");
+            return;
+          }
+          unit("");
+          up("y");
+          setFile(selected);
           warn("");
         }}
       />
       <Button
+        disabled={busy}
         variant={file ? "outline" : "default"}
         onClick={() => ref.current.click()}
       >
@@ -205,23 +258,29 @@ export function LiDAR({ onResult }) {
       {file && (
         <>
           <strong className="truncate">{file.name}</strong>
-          <label className="ref">
-            Đơn vị tệp
-            <select value={units} onChange={(e) => unit(e.target.value)}>
-              <option value="">Chọn đơn vị</option>
-              <option value="1000">Mét</option>
-              <option value="10">Centimét</option>
-              <option value="1">Milimét</option>
-            </select>
-          </label>
-          <label className="ref">
-            Trục đứng
-            <select value={axis} onChange={(e) => up(e.target.value)}>
-              <option value="y">Y</option>
-              <option value="z">Z</option>
-            </select>
-          </label>
-          <Button disabled={!units || busy} onClick={read}>
+          {glb ? (
+            <p>GLB · Đã chọn đơn vị mét và trục đứng Y theo chuẩn glTF.</p>
+          ) : (
+            <>
+              <label className="ref">
+                Đơn vị tệp
+                <select value={units} onChange={(e) => unit(e.target.value)}>
+                  <option value="">Chọn đơn vị</option>
+                  <option value="1000">Mét</option>
+                  <option value="10">Centimét</option>
+                  <option value="1">Milimét</option>
+                </select>
+              </label>
+              <label className="ref">
+                Trục đứng
+                <select value={axis} onChange={(e) => up(e.target.value)}>
+                  <option value="y">Y</option>
+                  <option value="z">Z</option>
+                </select>
+              </label>
+            </>
+          )}
+          <Button disabled={(!glb && !units) || busy} onClick={read}>
             {busy ? "Đang đọc…" : "Xem mô hình và số đo"}
           </Button>
         </>
