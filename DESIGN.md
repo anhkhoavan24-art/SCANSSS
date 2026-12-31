@@ -1,0 +1,4 @@
+# SCANSSS
+Better Design dbf939d7, linen-press, phương án 3/7. Phương án đầu tiên dùng nền xanh kỹ thuật. Khi cầm điện thoại trong phòng sáng, người dùng cần xem vật mẫu, đặt thẻ chuẩn và chụp hai góc. Màn hình mở thẳng vào khung đo và phần thao tác. Lịch sử chỉ hiện khi được gọi vì lần đầu chưa có dữ liệu.
+Hanken Grotesk Variable 16px, nhãn phụ 13–14px, tiêu đề 30–44px. Nền xám vải sáng, chữ than, cam đậm cho nút chính, cam tươi cho đường kích thước chiếu từ hình học. Lưới chấm và bóng tiếp xúc giúp định vị vật thể. Nút chính cao 56px, tối thiểu 44px cho thao tác cảm ứng. Khoảng cách theo bước 4px, góc 12–24px. Phản hồi trong 180ms và hỗ trợ giảm chuyển động.
+Điện thoại 320–430px xếp dọc, từ 900px dùng hai cột. Kiểm tra cả thu phóng và xoay ngang. Cho phép quay lại, thử lại và dùng ảnh khi camera bị chặn. Phân biệt mô hình mẫu, kết quả ước tính và độ lệch hai lần đo.

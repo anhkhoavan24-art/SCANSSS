@@ -1,0 +1,22 @@
+name: SCANSSS
+options:
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  SCANSSS:
+    type: application
+    platform: iOS
+    sources:
+      - Scanner.swift
+      - path: Web
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        SWIFT_VERSION: 5.0
+        TARGETED_DEVICE_FAMILY: "1"
+        PRODUCT_BUNDLE_IDENTIFIER: app.scansss.mobile
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_NSCameraUsageDescription: Camera và LiDAR dùng để đo vật thể ngay trên điện thoại.
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
