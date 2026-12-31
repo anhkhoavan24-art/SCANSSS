@@ -18,6 +18,7 @@ export default function Viewer({ model }) {
     return () => document.removeEventListener("keydown", esc);
   }, []);
   useEffect(() => {
+    setError(false);
     const area = host.current,
       canvas = area.querySelector("canvas"),
       overlay = area.querySelector("svg");
@@ -25,11 +26,18 @@ export default function Viewer({ model }) {
     try {
       renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true });
     } catch {
-      setError(true);
+      setError("Bật WebGL để xoay mô hình 3D.");
       return;
     }
-    const scene = new T.Scene(),
+    const scene = new T.Scene();
+    let object;
+    try {
       object = model.sample ? speaker() : hull(model);
+    } catch (e) {
+      renderer.dispose();
+      setError(e.message || "Mô hình quá phức tạp. Thử lại với nền trơn.");
+      return;
+    }
     const [w, d, h] = model.dims,
       span = Math.max(w, d, h);
     const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.01, span * 15);
@@ -197,16 +205,22 @@ export default function Viewer({ model }) {
         <div className="fallback">
           <Box />
           {model.dims.map(cm).join(" × ")}
-          <p>Bật WebGL để xoay mô hình 3D.</p>
+          <p>{error}</p>
         </div>
       )}
       <div className="tag">
         <Box />
         {model.sample
           ? "Vật mẫu"
-          : model.profiles?.every(Boolean)
-            ? "Dựng từ ảnh"
-            : "Khung bao"}
+          : model.imported
+            ? model.pointsOnly
+              ? "Đám mây điểm"
+              : "Lưới 3D"
+            : model.silhouettes
+              ? model.silhouettes.length + " góc chụp"
+              : model.profiles?.every(Boolean)
+                ? "Dựng từ ảnh"
+                : "Khung bao"}
       </div>
       <Button
         variant="ghost"

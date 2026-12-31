@@ -7,7 +7,7 @@ import {
   Camera,
   ImagePlus,
   LockKeyhole,
-  CreditCard,
+  FileBox,
   ScanLine,
   Trash2,
   Download,
@@ -30,7 +30,8 @@ import "./style.css";
 import Viewer from "./Viewer";
 import ScanPhoto from "./Scan";
 import { demo, hull } from "./geometry";
-import { combine, cm } from "./measure";
+import { Guide, LiDAR } from "./Guide";
+import { reconstruct, cm } from "./measure";
 
 const key = "scansss.history.v1";
 function historyItems() {
@@ -92,7 +93,7 @@ function App() {
   const [dropped, drop] = useState(null);
   const [modal, show] = useState(""),
     [mode, setMode] = useState(""),
-    [front, setFront] = useState(null);
+    [views, setViews] = useState([]);
   const [result, setResult] = useState(null),
     [history, setHistory] = useState(historyItems),
     [error, warn] = useState("");
@@ -101,16 +102,19 @@ function App() {
     show("");
     drop(null);
     setMode(which);
-    setFront(null);
+    setViews([]);
     setResult(null);
     window.scrollTo(0, 0);
   }
+
+  function finish(photos) {
+    setResult({ ...reconstruct(photos), practice: mode === "practice" });
+    setMode("");
+    window.scrollTo(0, 0);
+  }
   function accept(view) {
-    if (!front) setFront(view);
-    else {
-      setResult({ ...combine(front, view), practice: mode === "practice" });
-      setMode("");
-    }
+    if (views.length === 2) finish([...views, view]);
+    else setViews([...views, view]);
     window.scrollTo(0, 0);
   }
   function update(items) {
@@ -187,13 +191,23 @@ function App() {
       </header>
       {mode ? (
         <ScanPhoto
-          key={!!front ? "side" : "front"}
-          file={!front ? dropped : null}
+          key={views.length}
+          file={!views.length ? dropped : null}
           mode={mode}
           setMode={setMode}
-          front={front}
+          views={views}
+          skip={() => {
+            try {
+              finish(views);
+            } catch (e) {
+              warn(e.message);
+            }
+          }}
           accept={accept}
-          back={() => (front ? setFront(null) : start())}
+          back={() => {
+            warn("");
+            views.length ? setViews(views.slice(0, -1)) : start();
+          }}
         />
       ) : (
         <main className="workspace">
@@ -201,29 +215,20 @@ function App() {
           {!result ? (
             <article className="home">
               <h1>Quét vật thể 3D</h1>
+
               <p>
-                Đo chiều dài, rộng và cao của vật thể từ hai góc chụp bằng điện
-                thoại.
+                Chụp vật từ 3 góc để ước tính kích thước và dựng hình. Chuẩn bị
+                một thẻ nhựa trống cỡ thẻ ATM.
               </p>
-              <div className="tip">
-                <CreditCard />
-                <div>
-                  <strong>Chuẩn bị một chiếc thẻ</strong>
-                  <p>
-                    Dùng thẻ nhựa cỡ thẻ ATM làm mốc đo. Bạn cũng có thể dùng
-                    giấy A4 hoặc thước.
-                  </p>
-                </div>
-              </div>
               {native && (
                 <Button onClick={() => native.postMessage("start")}>
                   <Scan />
-                  Quét với LiDAR
+                  Đo hộp với LiDAR
                 </Button>
               )}
-              <Button onClick={() => start("camera")}>
+              <Button onClick={() => show("intro")}>
                 <Camera data-icon="inline-start" />
-                Bắt đầu quét
+                Quét bằng camera
               </Button>
               <Button
                 variant="outline"
@@ -241,6 +246,23 @@ function App() {
                 <ImagePlus data-icon="inline-start" />
                 Chọn ảnh có sẵn
               </Button>
+              <Button variant="outline" onClick={() => show("import")}>
+                <FileBox />
+                Nhập bản quét LiDAR
+              </Button>
+              <div className="learn">
+                <ScanLine />
+                <div>
+                  <strong>
+                    {native
+                      ? "LiDAR sẵn sàng để đo hộp"
+                      : "Web dùng camera, không đọc LiDAR trực tiếp"}
+                  </strong>
+                  <button onClick={() => start("practice")}>
+                    Thử 3 bước với cốc mẫu
+                  </button>
+                </div>
+              </div>
               <small className="secure">
                 <LockKeyhole />
                 Ảnh được xử lý ngay trên thiết bị
@@ -257,21 +279,42 @@ function App() {
                   </div>
                 ))}
               </div>
-              {result.lidar ? (
+              {result.imported ? (
+                <>
+                  <p>
+                    <b>{result.pointsOnly ? "Đám mây điểm" : "Lưới 3D"}</b> ·{" "}
+                    {result.filename}
+                  </p>
+                  <p>
+                    Số đo bao trọn dữ liệu theo trục của tệp. Nền, điểm rời hoặc
+                    vật đặt chéo sẽ làm kích thước lớn hơn thực tế. Hãy cắt gọn
+                    và căn trục trước khi xuất.
+                  </p>
+                  <Button variant="outline" onClick={() => show("import")}>
+                    Chọn lại tệp hoặc đơn vị
+                  </Button>
+                </>
+              ) : result.lidar ? (
                 <p>Khung bao theo 4 điểm đo bằng camera và LiDAR.</p>
               ) : (
                 <>
                   <p className={result.mismatch > 3 ? "warning" : ""}>
-                    Hai lần đo chiều cao lệch{" "}
+                    {result.silhouettes
+                      ? "Độ lệch lớn nhất giữa các góc là "
+                      : "Hai lần đo chiều cao lệch "}
                     {result.mismatch.toFixed(1).replace(".", ",")}%.{" "}
                     {result.mismatch > 3
                       ? "Nên chụp lại và kiểm tra vị trí thẻ."
                       : "Đây là độ lệch giữa hai ảnh, không phải sai số so với kích thước thật."}
                   </p>
                   <p>
-                    {result.profiles.every(Boolean)
-                      ? "Hình dựng gần đúng từ hai đường viền. Các mặt khuất và phần lõm có thể khác vật thật."
-                      : "Chưa tách được đường viền. Mô hình chỉ thể hiện khung bao theo kích thước đã đo."}
+                    {result.silhouettes
+                      ? "Mô hình ghép từ " +
+                        result.silhouettes.length +
+                        " đường viền. Các hõm và chi tiết bị che ở mọi góc có thể không hiện ra."
+                      : result.profiles.every(Boolean)
+                        ? "Hình dựng gần đúng từ hai đường viền. Các mặt khuất và phần lõm có thể khác vật thật."
+                        : "Chưa tách được đường viền. Mô hình chỉ thể hiện khung bao theo kích thước đã đo."}
                   </p>
                 </>
               )}
@@ -279,20 +322,27 @@ function App() {
                 <Ruler />
                 Đối chiếu với thước
               </Button>
-              <Button
-                disabled={saved}
-                onClick={() => update([result, ...history])}
-              >
-                {saved ? <Check /> : <Bookmark />}
-                {saved ? "Đã lưu trên máy" : "Lưu kết quả"}
-              </Button>
-              <Button variant="outline" onClick={saveMesh}>
-                <Download />
-                Tải {result.profiles?.every(Boolean)
-                  ? "mô hình"
-                  : "khung bao"}{" "}
-                STL (mm)
-              </Button>
+              {!result.imported && (
+                <Button
+                  disabled={saved}
+                  onClick={() => update([result, ...history])}
+                >
+                  {saved ? <Check /> : <Bookmark />}
+                  {saved ? "Đã lưu trên máy" : "Lưu kết quả"}
+                </Button>
+              )}
+              {!result.pointsOnly && (
+                <Button variant="outline" onClick={saveMesh}>
+                  <Download />
+                  Tải{" "}
+                  {result.imported ||
+                  result.silhouettes ||
+                  result.profiles?.every(Boolean)
+                    ? "mô hình"
+                    : "khung bao"}{" "}
+                  STL (mm)
+                </Button>
+              )}
               <Button variant="ghost" onClick={() => start()}>
                 <RefreshCw />
                 Quét vật khác
@@ -309,97 +359,58 @@ function App() {
         }}
       >
         <DialogContent>
-          {modal === "verify" && result ? (
+          {modal === "help" || modal === "intro" ? (
+            <Guide begin={start} help={modal === "help"} />
+          ) : modal === "import" ? (
+            <LiDAR
+              onResult={(model) => {
+                start();
+                setResult(model);
+              }}
+            />
+          ) : modal === "verify" && result ? (
             <Verify dims={result.dims} />
           ) : (
             <>
               <DialogHeader>
-                <DialogTitle>
-                  {modal === "help" ? "Hướng dẫn quét" : "Lịch sử quét"}
-                </DialogTitle>
+                <DialogTitle>Lịch sử quét</DialogTitle>
                 <DialogDescription>
-                  {modal === "help"
-                    ? "Dùng hai ảnh chụp vuông góc để đo vật thể."
-                    : "Các kết quả bạn lưu trên trình duyệt này."}
+                  Các kết quả bạn lưu trên trình duyệt này.
                 </DialogDescription>
-              </DialogHeader>
-              {modal === "help" ? (
-                <>
-                  <ol>
-                    <li>
-                      <strong>Đặt thẻ chuẩn</strong>
-                      <p>
-                        Chọn thẻ trống 85,6 × 54 mm, đặt ngang ngay dưới vật.
-                        Mặt thẻ và mặt cần đo phải cách camera như nhau.
-                      </p>
-                    </li>
-                    <li>
-                      <strong>Chụp mặt trước</strong>
-                      <p>
-                        Giữ máy thẳng, tránh bóng đổ và ống kính góc siêu rộng.
-                        Căn khung cam sát bốn mép vật. Kéo hai chấm xanh theo
-                        cạnh dài của thẻ.
-                      </p>
-                    </li>
-                    <li>
-                      <strong>Chụp mặt bên</strong>
-                      <p>
-                        Xoay vật 90° và lặp lại. Nếu hai chiều cao lệch nhiều,
-                        hãy kiểm tra thẻ rồi chụp lại.
-                      </p>
-                    </li>
-                  </ol>
-                  <p>
-                    Web dùng camera hoặc ảnh có sẵn. LiDAR cần bản iOS cài riêng
-                    trên máy hỗ trợ. Hãy kiểm tra lại bằng thước khi cần độ
-                    chính xác cao.
-                  </p>
-                  <Button onClick={() => start("practice")}>
-                    <ScanLine />
-                    Thử với ảnh mẫu
-                  </Button>
-                </>
-              ) : (
-                <>
-                  {!history.length && (
-                    <div className="empty">
-                      <Box />
-                      Chưa có kết quả nào
-                    </div>
-                  )}
-                  {history.map((item) => (
-                    <div key={item.id} className="row">
-                      <button
-                        onClick={() => {
-                          start();
-                          setResult(item);
-                        }}
-                      >
-                        <strong>{item.dims.map(cm).join(" × ")}</strong>
-                        <small>
-                          {item.practice
-                            ? "Mẫu · "
-                            : item.lidar
-                              ? "LiDAR · "
-                              : ""}
-                          {new Date(item.id).toLocaleString("vi-VN")}
-                        </small>
-                      </button>
-                      <Button
-                        variant="ghost"
-                        aria-label="Xóa kết quả"
-                        onClick={() => {
-                          if (confirm("Xóa kết quả này khỏi thiết bị?"))
-                            update(history.filter((h) => h.id !== item.id));
-                        }}
-                      >
-                        <Trash2 />
-                      </Button>
-                    </div>
-                  ))}
-                  {error && <p role="alert">{error}</p>}
-                </>
+              </DialogHeader>{" "}
+              {!history.length && (
+                <div className="empty">
+                  <Box />
+                  Chưa có kết quả nào
+                </div>
               )}
+              {history.map((item) => (
+                <div key={item.id} className="row">
+                  <button
+                    onClick={() => {
+                      start();
+                      setResult(item);
+                    }}
+                  >
+                    <strong>{item.dims.map(cm).join(" × ")}</strong>
+                    <small>
+                      {item.practice ? "Mẫu · " : item.lidar ? "LiDAR · " : ""}
+                      {new Date(item.id).toLocaleString("vi-VN")}
+                    </small>
+                  </button>
+                  <Button
+                    variant="ghost"
+                    aria-label="Xóa kết quả"
+                    onClick={() => {
+                      if (confirm("Xóa kết quả này khỏi thiết bị?"))
+                        update(history.filter((h) => h.id !== item.id));
+                    }}
+                  >
+                    <Trash2 />
+                  </Button>
+                </div>
+              ))}
+              {error && <p role="alert">{error}</p>}
             </>
           )}
         </DialogContent>

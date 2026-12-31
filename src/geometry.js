@@ -1,3 +1,4 @@
+import { surface } from "./surface.js";
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 export const demo = { dims: [184, 76, 82], sample: true };
@@ -151,7 +152,27 @@ export function speaker() {
   box(10, 16, 8, 3, graphite, 83, 14, -31);
   return group;
 }
-export function hull({ dims: [w, d, h], profiles }) {
+export function hull(model) {
+  const {
+    dims: [w, d, h],
+    profiles,
+  } = model;
+  if (model.imported && model.geometry) {
+    const geometry = model.geometry.clone();
+    const vertexColors = !!geometry.attributes.color;
+    const props = { vertexColors, color: vertexColors ? 0xffffff : 0x738c98 };
+    return model.pointsOnly
+      ? new T.Points(
+          geometry,
+          new T.PointsMaterial({ ...props, size: 2.4, sizeAttenuation: false }),
+        )
+      : new T.Mesh(
+          geometry,
+          new T.MeshStandardMaterial({ ...props, side: T.DoubleSide }),
+        );
+  }
+  if (model.silhouettes) return surface(model);
+
   if (!profiles?.every(Boolean))
     return new T.Mesh(new T.BoxGeometry(w, h, d), mat(0x88969f));
   const [front, side] = profiles,

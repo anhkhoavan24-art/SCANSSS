@@ -754,3 +754,243 @@ select {
     --frame: calc(80dvh - 48px);
   }
 }
+.learn {
+  display: flex;
+  gap: 12px;
+  align-items: start;
+  padding: 14px;
+  background: #f6f6f3;
+  border-radius: 14px;
+  font-size: 0.94rem;
+}
+.learn svg {
+  width: 22px;
+  flex: none;
+  color: #cf400a;
+}
+.learn button {
+  display: block;
+  min-height: 44px;
+  font-size: 1rem;
+  color: #b73508;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  padding: 8px 0 0;
+  text-align: left;
+}
+.home .secure {
+  margin-top: 0;
+}
+.angle-steps {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.angle-steps > div {
+  border-radius: 12px;
+  border: 1px solid #eae9e4;
+  background: #f8f8f6;
+  padding: 6px 0;
+  text-align: center;
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+.angle-steps svg {
+  height: 78px;
+  max-width: 100%;
+  margin: auto auto 4px;
+}
+.angle-steps [aria-current] {
+  border-color: #e34d13;
+  background: #fff4ec;
+  color: #a93403;
+}
+.howto {
+  display: grid;
+  gap: 12px;
+}
+.howto b,
+.scan b:not([class]) {
+  color: #1d201d;
+}
+.scan {
+  position: static;
+}
+.scan-status {
+  display: none;
+}
+.scan article:before {
+  content: attr(aria-label);
+  font-weight: 800;
+  font-size: 1.5rem;
+}
+.capture.live {
+  padding: 0;
+  background: #20211f;
+  --live: clamp(480px, 73svh, 740px);
+}
+.guide-area {
+  position: relative;
+  max-height: 100%;
+  pointer-events: none;
+}
+.guide-area .guides {
+  inset: 8% 11% 14%;
+  gap: 5%;
+}
+.guide-area .guides div + div {
+  width: 48%;
+  height: 25%;
+}
+.shutter {
+  bottom: 9px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 54px;
+  height: 54px;
+}
+.scan .hint,
+.scan .issue {
+  font-size: 0.97rem;
+  line-height: 1.4;
+}
+.reading {
+  display: grid;
+  gap: 3px;
+}
+.reading small {
+  font-size: 0.9rem;
+  color: #636562;
+}
+.scan .pair {
+  display: flex;
+  gap: 8px;
+}
+.scan .pair button {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.94rem;
+  padding: 0 4px;
+  height: 44px;
+}
+.scan .pair button:first-child {
+  color: #ae3807;
+}
+.scan .pair button:last-child {
+  color: #105ec5;
+}
+.scan details summary {
+  min-height: 44px;
+  line-height: 24px;
+  padding: 10px 0;
+  cursor: pointer;
+  font-weight: 550;
+}
+.scan .ref,
+.limit {
+  margin: 8px 0;
+}
+.limit {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.limit input {
+  flex: 1;
+  accent-color: #db4404;
+  height: 38px;
+}
+.picking .handle {
+  display: none;
+}
+.picking {
+  cursor: crosshair;
+}
+.chosen {
+  position: absolute;
+  border: 3px solid white;
+  background: #141d28;
+  border-radius: 50%;
+  width: 18px;
+  height: 18px;
+  transform: translate(-50%, -50%);
+}
+.scan .issue {
+  padding: 10px;
+}
+
+[data-slot="dialog-title"] {
+  padding-right: 20px;
+  line-height: 1.15;
+}
+[data-slot="dialog-content"] .howto p {
+  font-size: 0.97rem;
+  line-height: 1.38;
+}
+@media (max-width: 899px) {
+  .scan article:before {
+    display: none;
+  }
+  .scan .capture {
+    height: clamp(265px, 42svh, 475px);
+    --frame: calc(clamp(265px, 42svh, 475px) - 50px);
+    --live: clamp(265px, 42svh, 475px);
+  }
+  .scan .angle-steps svg {
+    height: 52px;
+  }
+  .scan-status {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    justify-content: space-between;
+    padding: 0 4px 6px;
+  }
+  .scan-status strong {
+    font-size: 1.2rem;
+  }
+  .scan-status span {
+    color: #666;
+    font-size: 0.9rem;
+  }
+  .scan article {
+    margin-top: 8px;
+  }
+  [data-slot="dialog-content"] {
+    padding: 20px;
+    gap: 14px;
+  }
+  .angle-steps svg {
+    height: 65px;
+  }
+  .angle-steps > div {
+    font-size: 0.81rem;
+  }
+  .home {
+    gap: 10px;
+  }
+  .home .learn {
+    padding: 10px 12px;
+  }
+  .home .learn button {
+    padding-top: 5px;
+  }
+  .home .secure {
+    order: 1;
+  }
+  .workspace:has(.home) .viewer:not(.expanded) {
+    height: clamp(250px, 36svh, 380px);
+  }
+}
+@media (max-width: 370px) {
+  .angle-steps > div {
+    font-size: 0.76rem;
+  }
+  [data-slot="dialog-content"] {
+    padding: 16px;
+  }
+  .scan .pair button {
+    font-size: 0.87rem;
+  }
+}
